@@ -1609,7 +1609,27 @@
                 .replace(/&/g, "&amp;")
                 .replace(/</g, "&lt;")
                 .replace(/>/g, "&gt;")
-                .replace(/"/g, "&quot;");
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function isValidProcessName(name) {
+            if (!name || name.length > 64) {
+                return false;
+            }
+            if (/[\x00-\x1f\x7f|=\\/:*?"<>]/.test(name)) {
+                return false;
+            }
+            const protectedList = [
+                "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
+                "services.exe", "lsass.exe", "lsaiso.exe", "svchost.exe",
+                "winlogon.exe", "dwm.exe", "fontdrvhost.exe", "audiodg.exe",
+                "spoolsv.exe", "explorer.exe", "sihost.exe", "taskhostw.exe",
+                "ctfmon.exe", "searchindexer.exe", "securityhealthservice.exe",
+                "msmpeng.exe", "nissrv.exe", "wudfhost.exe", "conhost.exe",
+                "lyb_engine2.0.exe"
+            ];
+            return protectedList.indexOf(name.toLowerCase()) === -1;
         }
 
         function render() {
@@ -1670,13 +1690,14 @@
             if (customAddTarget) {
                 const nameInput = app.root.querySelector("[data-custom-name]");
                 const prioritySelect = app.root.querySelector("[data-custom-priority]");
-                const name = (nameInput.value || "").trim();
-                if (!name) {
+                let name = (nameInput.value || "").trim();
+                if (name.length > 64) {
+                    name = name.slice(0, 64);
+                    nameInput.value = name;
+                }
+                if (!isValidProcessName(name)) {
                     nameInput.focus();
                     return;
-                }
-                if (name.length > 64) {
-                    nameInput.value = name.slice(0, 64);
                 }
                 const priority = parseInt(prioritySelect.value, 10) || 0;
                 const targets = app.state.settings.customTargets || (app.state.settings.customTargets = []);
