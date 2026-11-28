@@ -6,89 +6,45 @@
     <title>LYB Engine 2.0</title>
     <style>
         :root {
-            --bg: #040b16;
-            --bg-2: #071221;
-            --panel: rgba(6, 13, 26, 0.86);
-            --panel-2: rgba(10, 19, 34, 0.68);
-            --panel-3: rgba(12, 24, 42, 0.54);
-            --border: rgba(148, 163, 184, 0.16);
-            --border-strong: rgba(245, 158, 11, 0.46);
-            --text: #eff6ff;
-            --muted: #9fb4c9;
-            --muted-2: #60748a;
-            --accent: #f59e0b;
-            --accent-2: #38bdf8;
-            --danger: #fb7185;
+            --bg: #050912;
+            --surface: rgba(12, 18, 30, 0.86);
+            --surface-2: rgba(16, 24, 40, 0.92);
+            --surface-3: rgba(9, 14, 24, 0.90);
+            --border: rgba(148, 163, 184, 0.14);
+            --border-hover: rgba(226, 232, 240, 0.28);
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --muted-2: #64748b;
+            --accent: #ff4655;
+            --accent-soft: rgba(255, 70, 85, 0.14);
+            --accent-glow: rgba(255, 70, 85, 0.28);
+            --blue: #38bdf8;
+            --amber: #f59e0b;
             --success: #34d399;
-            --window-gap: 0px;
-            --shell-radius: clamp(18px, 1.6vw, 26px);
-            --card-radius: clamp(16px, 1.4vw, 22px);
-            --section-gap: clamp(10px, 1vw, 14px);
-            --page-pad: clamp(12px, 1.2vw, 18px);
-            --title-size: clamp(1.4rem, 2vw, 2rem);
-            --copy-size: clamp(0.76rem, 0.78vw, 0.85rem);
+            --danger: #fb7185;
+            --shell-radius: clamp(16px, 1.4vw, 24px);
         }
 
         * { box-sizing: border-box; }
 
-        html,
-        body,
-        #root {
+        html, body, #root {
             height: 100%;
+            margin: 0;
         }
 
         body {
-            margin: 0;
-            min-height: 100vh;
-            overflow: hidden;
             font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
             background:
-                radial-gradient(circle at top left, rgba(56, 189, 248, 0.15), transparent 32%),
-                radial-gradient(circle at top right, rgba(245, 158, 11, 0.12), transparent 24%),
-                linear-gradient(160deg, #02060e 0%, #07101d 45%, #050c17 100%);
+                radial-gradient(ellipse 65% 45% at 15% 0%, rgba(56, 189, 248, 0.10), transparent 60%),
+                radial-gradient(ellipse 55% 45% at 85% 15%, var(--accent-soft), transparent 65%),
+                linear-gradient(165deg, #04070e 0%, #080f1d 55%, #040811 100%);
             color: var(--text);
-            font-size: clamp(14px, 0.78vw, 16px);
-            text-rendering: optimizeLegibility;
+            overflow: hidden;
+            font-size: 14px;
             -webkit-font-smoothing: antialiased;
-            position: relative;
         }
 
-        body::before,
-        body::after {
-            content: "";
-            position: fixed;
-            inset: auto;
-            border-radius: 999px;
-            pointer-events: none;
-            opacity: 0.5;
-        }
-
-        body::before {
-            width: 30vw;
-            height: 30vw;
-            min-width: 260px;
-            min-height: 260px;
-            top: -10vw;
-            right: -8vw;
-            background: radial-gradient(circle, rgba(56, 189, 248, 0.16), transparent 68%);
-        }
-
-        body::after {
-            width: 26vw;
-            height: 26vw;
-            min-width: 220px;
-            min-height: 220px;
-            bottom: -8vw;
-            left: -6vw;
-            background: radial-gradient(circle, rgba(245, 158, 11, 0.14), transparent 70%);
-        }
-
-        #root {
-            height: 100%;
-            padding: var(--window-gap);
-        }
-
-        button, input {
+        button, input, select {
             font: inherit;
         }
 
@@ -98,174 +54,261 @@
         }
 
         .app-shell {
-            width: 100%;
             height: 100%;
             display: flex;
             flex-direction: column;
             overflow: hidden;
-            border: 0;
             border-radius: var(--shell-radius);
-            background:
-                linear-gradient(180deg, rgba(8, 16, 29, 0.96), rgba(3, 8, 18, 0.98)),
-                rgba(4, 11, 22, 0.96);
+            background: linear-gradient(180deg, rgba(10, 16, 28, 0.88), rgba(5, 9, 17, 0.96));
             box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-            position: relative;
         }
 
         body.window-maximized .app-shell {
             border-radius: 0;
-            border-left-color: transparent;
-            border-right-color: transparent;
         }
 
-        .topbar, .footer {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: var(--section-gap);
-            padding: clamp(10px, 1.2vw, 14px) clamp(12px, 1.4vw, 18px);
-            border-bottom: 1px solid rgba(148, 163, 184, 0.08);
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0));
-        }
-
-        .footer {
-            border-bottom: 0;
-            border-top: 1px solid rgba(148, 163, 184, 0.08);
-            padding-top: clamp(8px, 1vw, 12px);
-            padding-bottom: clamp(8px, 1vw, 12px);
-        }
-
+        /* ── 顶部栏 + 三步导航 ── */
         .topbar {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            gap: 14px;
+            padding: 11px 20px;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.09);
+            background: rgba(6, 11, 20, 0.94);
             cursor: default;
+            flex-shrink: 0;
         }
 
         .brand {
             display: flex;
             align-items: center;
-            gap: clamp(12px, 1vw, 16px);
+            gap: 12px;
             min-width: 0;
         }
 
         .brand-badge {
-            width: clamp(40px, 2.8vw, 48px);
-            height: clamp(40px, 2.8vw, 48px);
-            border-radius: 18px;
+            width: 38px;
+            height: 38px;
+            border-radius: 12px;
             display: grid;
             place-items: center;
-            background:
-                linear-gradient(135deg, rgba(245, 158, 11, 0.94), rgba(56, 189, 248, 0.84));
-            color: white;
-            box-shadow:
-                0 14px 32px rgba(15, 23, 42, 0.32),
-                inset 0 1px 0 rgba(255, 255, 255, 0.18);
+            background: linear-gradient(135deg, #f59e0b, #38bdf8);
+            color: #03111f;
             flex: 0 0 auto;
+            box-shadow: 0 8px 22px rgba(56, 189, 248, 0.22);
         }
 
         .brand-title {
             margin: 0;
-            font-size: clamp(20px, 1.7vw, 28px);
+            font-size: 18px;
             font-weight: 900;
-            letter-spacing: -0.05em;
+            letter-spacing: -0.02em;
+            line-height: 1.1;
             text-transform: uppercase;
+            white-space: nowrap;
         }
 
         .brand-title span {
-            color: var(--accent);
+            color: var(--amber);
         }
 
-        .brand-subtitle,
-        .eyebrow {
-            margin: 0;
-            font-size: clamp(9px, 0.55vw, 11px);
-            font-weight: 800;
-            letter-spacing: 0.32em;
-            text-transform: uppercase;
+        .brand-sub {
+            margin: 2px 0 0;
+            font-size: 11px;
             color: var(--muted-2);
+            letter-spacing: 0.08em;
+            white-space: nowrap;
         }
 
-        .pill {
-            padding: 10px 16px;
+        .stepper {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px;
             border-radius: 999px;
-            border: 1px solid rgba(148, 163, 184, 0.16);
-            background: rgba(5, 13, 25, 0.75);
-            color: #dbeafe;
-            font-size: clamp(9px, 0.58vw, 11px);
-            font-weight: 900;
-            letter-spacing: 0.24em;
-            text-transform: uppercase;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid rgba(148, 163, 184, 0.12);
+        }
+
+        .step-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 6px 13px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--muted);
+            background: transparent;
+            transition: background-color 0.18s ease, color 0.18s ease;
             white-space: nowrap;
+        }
+
+        .step-pill:hover {
+            color: #e2e8f0;
+        }
+
+        .step-pill .num {
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            display: grid;
+            place-items: center;
+            font-size: 11px;
+            font-weight: 800;
+            background: rgba(148, 163, 184, 0.14);
+            color: var(--muted);
+        }
+
+        .step-pill.done .num {
+            background: rgba(52, 211, 153, 0.18);
+            color: var(--success);
+        }
+
+        .step-pill.active {
+            background: rgba(255, 255, 255, 0.08);
+            color: #ffffff;
+        }
+
+        .step-pill.active .num {
+            background: var(--accent);
+            color: #ffffff;
+            box-shadow: 0 0 10px var(--accent-glow);
+        }
+
+        .step-sep {
+            width: 12px;
+            height: 1px;
+            background: rgba(148, 163, 184, 0.22);
         }
 
         .topbar-right {
             display: flex;
             align-items: center;
-            gap: 12px;
-            margin-left: auto;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+
+        .status-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 6px 12px;
+            border-radius: 999px;
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            background: rgba(10, 17, 30, 0.85);
+            font-size: 12px;
+            font-weight: 700;
+            color: #cbd5e1;
+            white-space: nowrap;
+        }
+
+        .status-chip .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 999px;
+            background: var(--muted-2);
+        }
+
+        .status-chip.running {
+            border-color: rgba(52, 211, 153, 0.32);
+            color: #d1fae5;
+        }
+
+        .status-chip.running .dot {
+            background: var(--success);
+            box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
         }
 
         .window-controls {
             display: flex;
             align-items: center;
-            gap: 8px;
-            flex: 0 0 auto;
+            gap: 6px;
         }
 
         .window-btn {
-            width: 38px;
-            height: 38px;
-            border-radius: 14px;
+            width: 32px;
+            height: 32px;
+            border-radius: 10px;
             display: grid;
             place-items: center;
             border: 1px solid rgba(148, 163, 184, 0.12);
-            background: rgba(9, 16, 29, 0.8);
+            background: rgba(15, 23, 42, 0.75);
             color: var(--muted);
-            transition: 0.16s ease;
+            transition: background-color 0.15s, color 0.15s, border-color 0.15s;
         }
 
         .window-btn:hover {
-            transform: translateY(-1px);
-            border-color: rgba(148, 163, 184, 0.26);
-            background: rgba(18, 30, 49, 0.9);
-            color: white;
+            border-color: rgba(148, 163, 184, 0.28);
+            background: rgba(30, 41, 59, 0.95);
+            color: #ffffff;
         }
 
         .window-btn.close:hover {
             border-color: rgba(251, 113, 133, 0.4);
-            background: rgba(127, 29, 29, 0.88);
+            background: rgba(153, 27, 27, 0.9);
         }
 
+        /* ── 内容主区 ── */
         .content {
-            position: relative;
             flex: 1;
+            min-height: 0;
             overflow: hidden;
+            display: flex;
+            flex-direction: column;
         }
 
         .page {
-            height: 100%;
-            padding: var(--page-pad);
-        }
-
-        .grid-two {
-            height: 100%;
-            display: grid;
-            grid-template-columns: minmax(280px, 0.86fr) minmax(0, 1.34fr);
-            gap: var(--section-gap);
-        }
-
-        .column {
+            flex: 1;
             min-height: 0;
+            max-width: 1240px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 18px 24px 16px;
             display: flex;
             flex-direction: column;
-            gap: var(--section-gap);
+            gap: 14px;
         }
 
+        /* ── 通用区块头 ── */
+        .section-head {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 16px;
+            flex-shrink: 0;
+        }
+
+        .section-eyebrow {
+            margin: 0 0 4px;
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 0.22em;
+            text-transform: uppercase;
+            color: var(--accent);
+        }
+
+        .section-title {
+            margin: 0;
+            font-size: clamp(21px, 1.8vw, 26px);
+            font-weight: 900;
+            letter-spacing: -0.02em;
+            color: #f8fafc;
+        }
+
+        .section-desc {
+            margin: 4px 0 0;
+            font-size: 13px;
+            color: var(--muted);
+        }
+
+        /* ── 卡片 ── */
         .card {
-            border: 1px solid rgba(148, 163, 184, 0.1);
-            border-radius: var(--card-radius);
-            background:
-                linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0)),
-                rgba(5, 12, 24, 0.74);
-            padding: clamp(12px, 1.2vw, 16px);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            background: linear-gradient(180deg, rgba(16, 24, 40, 0.90), rgba(9, 14, 24, 0.94));
+            padding: 15px 18px;
             box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
         }
 
@@ -273,121 +316,59 @@
             margin: 0 0 10px;
             display: flex;
             align-items: center;
+            justify-content: space-between;
             gap: 8px;
-            font-size: clamp(10px, 0.62vw, 12px);
+            font-size: 12px;
             font-weight: 900;
-            letter-spacing: 0.24em;
+            letter-spacing: 0.16em;
             text-transform: uppercase;
-            color: var(--accent-2);
+            color: var(--blue);
         }
 
-        .hardware-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
+        .card-title-left {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
         }
 
-        .mini-card {
-            padding: 10px 12px;
-            border-radius: 14px;
-            border: 1px solid rgba(148, 163, 184, 0.08);
-            background: rgba(10, 19, 34, 0.82);
+        .card-sub {
+            margin: -4px 0 12px;
+            font-size: 12px;
+            color: var(--muted);
+            line-height: 1.5;
         }
 
-        /* 硬件扫描卡片：拉伸填满列高，内容饱满 */
-        .hardware-card {
+        /* ── 步骤 1：双栏布局 ── */
+        .step1-grid {
             flex: 1;
+            min-height: 0;
+            display: grid;
+            grid-template-columns: 330px minmax(0, 1fr);
+            gap: 16px;
+        }
+
+        .sidebar-col {
+            min-height: 0;
             display: flex;
             flex-direction: column;
+            gap: 14px;
+        }
+
+        .main-col {
             min-height: 0;
-        }
-
-        .hw-row {
             display: flex;
-            align-items: center;
+            flex-direction: column;
             gap: 12px;
-            padding: 12px 0;
-        }
-
-        .hw-row + .hw-row {
-            border-top: 1px solid rgba(148, 163, 184, 0.08);
-        }
-
-        .hw-icon {
-            width: 38px;
-            height: 38px;
-            border-radius: 12px;
-            display: grid;
-            place-items: center;
-            background: rgba(56, 189, 248, 0.1);
-            color: var(--accent-2);
-            flex: 0 0 auto;
-        }
-
-        .hw-row .label {
-            font-size: 0.68rem;
-        }
-
-        .hw-row .value {
-            margin-top: 4px;
-            font-size: clamp(13px, 0.9vw, 15px);
-            line-height: 1.45;
-        }
-
-        .hw-status {
-            margin-top: auto;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            padding-top: 12px;
-            border-top: 1px solid rgba(148, 163, 184, 0.08);
-            font-size: 0.68rem;
-            font-weight: 800;
-            letter-spacing: 0.14em;
-            text-transform: uppercase;
-            color: var(--muted-2);
-        }
-
-        .hw-status .dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 999px;
-            background: var(--success);
-            display: inline-block;
-            margin-right: 6px;
-            box-shadow: 0 0 8px rgba(52, 211, 153, 0.6);
-        }
-
-        .hw-status .dot.off {
-            background: var(--muted-2);
-            box-shadow: none;
-        }
-
-        .label {
-            margin: 0;
-            font-size: clamp(8px, 0.5vw, 10px);
-            font-weight: 800;
-            letter-spacing: 0.26em;
-            text-transform: uppercase;
-            color: var(--muted-2);
-        }
-
-        .value {
-            margin: 6px 0 0;
-            font-size: clamp(13px, 0.9vw, 15px);
-            font-weight: 800;
-            color: white;
-            word-break: break-word;
         }
 
         .main-scroll {
+            flex: 1;
             min-height: 0;
-            overflow: auto;
-            padding-right: 6px;
+            overflow-y: auto;
+            padding-right: 4px;
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 12px;
         }
 
         .main-scroll::-webkit-scrollbar {
@@ -395,549 +376,588 @@
         }
 
         .main-scroll::-webkit-scrollbar-thumb {
-            background: rgba(87, 112, 138, 0.86);
+            background: rgba(100, 116, 139, 0.65);
             border-radius: 999px;
         }
 
-        .options-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 10px;
-        }
-
-        .options-grid.two {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
-        .options-grid.three {
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-
-        .options-grid.four {
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-        }
-
-        .option {
+        /* 硬件概览项 */
+        .hw-list {
             display: flex;
-            align-items: flex-start;
+            flex-direction: column;
             gap: 10px;
+        }
+
+        .hw-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
             padding: 10px 12px;
-            border-radius: 16px;
-            border: 1px solid rgba(148, 163, 184, 0.1);
-            background: rgba(9, 17, 31, 0.72);
-            transition: 0.2s ease;
+            border-radius: 13px;
+            border: 1px solid rgba(148, 163, 184, 0.10);
+            background: rgba(8, 13, 23, 0.85);
         }
 
-        .option:hover {
-            transform: translateY(-1px);
-            border-color: rgba(245, 158, 11, 0.24);
-            background: rgba(13, 24, 41, 0.92);
-        }
-
-        .option.disabled {
-            opacity: 0.42;
-            cursor: not-allowed;
-        }
-
-        .option input {
-            margin-top: 2px;
-            width: 15px;
-            height: 15px;
-            accent-color: var(--accent);
-        }
-
-        .option h4 {
-            margin: 0;
-            font-size: clamp(12px, 0.85vw, 13px);
-            font-weight: 800;
-            color: white;
-        }
-
-        .option p {
-            margin: 3px 0 0;
-            font-size: 0.72rem;
-            line-height: 1.45;
-            color: var(--muted);
-        }
-
-        .actions {
-            display: flex;
-            justify-content: flex-end;
-            gap: 12px;
-            margin-top: 12px;
-            flex-wrap: wrap;
-        }
-
-        .btn {
-            padding: 10px 16px;
-            border-radius: 14px;
-            font-size: clamp(10px, 0.62vw, 12px);
-            font-weight: 900;
-            letter-spacing: 0.2em;
-            text-transform: uppercase;
-            transition: 0.18s ease;
-        }
-
-        .btn-primary {
-            background: linear-gradient(135deg, rgba(245, 158, 11, 0.98), rgba(56, 189, 248, 0.92));
-            color: #03111f;
-            box-shadow: 0 16px 34px rgba(14, 23, 42, 0.3);
-        }
-
-        .btn-primary:hover {
-            transform: translateY(-1px);
-            filter: brightness(1.04);
-        }
-
-        .btn-secondary {
-            border: 1px solid rgba(148, 163, 184, 0.12);
-            background: rgba(11, 19, 34, 0.78);
-            color: var(--muted);
-        }
-
-        .btn-secondary:hover {
-            background: rgba(20, 32, 51, 0.96);
-            color: white;
-        }
-
-        .step-two {
-            position: relative;
-            padding: 0;
-            background:
-                radial-gradient(circle at top right, rgba(56, 189, 248, 0.12), transparent 30%),
-                radial-gradient(circle at bottom left, rgba(245, 158, 11, 0.1), transparent 26%),
-                linear-gradient(170deg, #01050b 0%, #04101d 55%, #020810 100%);
-        }
-
-        .step-two-inner,
-        .step-three-inner {
-            position: relative;
-            z-index: 1;
-            height: 100%;
-            display: flex;
-            flex-direction: column;
-            padding: var(--page-pad);
-        }
-
-        .step-two-inner {
-            padding: 0;
-        }
-
-        .step-two .header-stack {
-            position: absolute;
-            top: clamp(22px, 1.8vw, 30px);
-            left: clamp(20px, 1.8vw, 30px);
-            z-index: 3;
-            max-width: min(520px, 42vw);
-        }
-
-        .target-grid {
-            flex: 1;
-            min-height: 0;
+        .hw-icon {
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
             display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            grid-template-rows: minmax(0, 1fr);
-            align-items: stretch;
-            align-content: stretch;
-            gap: 14px;
-            padding: 4px 0 0;
+            place-items: center;
+            background: rgba(56, 189, 248, 0.12);
+            color: var(--blue);
+            flex: 0 0 auto;
         }
 
-        .step-two .target-grid {
-            position: absolute;
-            inset: 0;
-            padding: 0 clamp(8px, 0.8vw, 14px);
-            gap: clamp(10px, 0.8vw, 14px);
-        }
-
-        .target {
-            display: flex;
-            flex-direction: column;
-            justify-content: flex-end;
-            padding: 24px;
-            border-radius: 28px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            background:
-                linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)),
-                rgba(255, 255, 255, 0.04);
-            text-align: left;
-            color: white;
-            transition: 0.2s ease;
-            min-height: 0;
-            height: 100%;
-        }
-
-        .target:hover {
-            transform: translateY(-2px);
-            border-color: rgba(255, 255, 255, 0.24);
-            background: rgba(255, 255, 255, 0.12);
-        }
-
-        .target.active {
-            border-color: var(--accent);
-            box-shadow: 0 0 24px rgba(245, 158, 11, 0.24), inset 0 0 40px rgba(245, 158, 11, 0.06);
-            background: rgba(245, 158, 11, 0.08);
-        }
-
-        .target.active .logo-wrap img {
-            transform: scale(1.06);
-        }
-
-        .target .logo-wrap {
-            flex: 1;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 100%;
-            min-height: 0;
-            overflow: hidden;
-            padding: 6px 8px;
-        }
-
-        .target .logo-wrap img {
-            max-width: 72%;
-            max-height: 55%;
-            object-fit: contain;
-            transition: transform 0.25s ease;
-            filter: drop-shadow(0 2px 6px rgba(0,0,0,0.25));
-        }
-
-        .target:hover .logo-wrap img {
-            transform: scale(1.1);
-        }
-
-        .target .target-label {
-            text-align: center;
-            padding-top: 8px;
-            border-top: 1px solid rgba(255,255,255,0.06);
-            width: 100%;
-        }
-
-        .target .target-label .eyebrow {
-            margin: 0 0 2px;
-            font-size: 0.7rem;
-        }
-
-        .target .target-label h3 {
+        .hw-label {
             margin: 0;
-            font-size: clamp(13px, 0.95vw, 17px);
+            font-size: 11px;
             font-weight: 700;
-        }
-
-        .target .target-label p {
-            margin: 4px 0 0;
-            font-size: 0.72rem;
-            opacity: 0.6;
-            color: rgba(226, 232, 240, 0.7);
-        }
-
-        .step-footer {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            padding-top: 4px;
-        }
-
-        .step-two .step-footer {
-            position: absolute;
-            left: clamp(20px, 1.8vw, 30px);
-            right: clamp(20px, 1.8vw, 30px);
-            bottom: clamp(18px, 1.6vw, 26px);
-            z-index: 2;
-            padding-top: 0;
-        }
-
-        .step-three-layout {
-            height: 100%;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-        }
-
-        .profile-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            padding-bottom: 10px;
-            border-bottom: 1px solid rgba(148, 163, 184, 0.08);
-        }
-
-        .profile-card {
-            margin: auto;
-            width: 100%;
-            max-width: 1040px;
-            border-radius: 22px;
-            border: 1px solid rgba(148, 163, 184, 0.1);
-            background:
-                linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0)),
-                rgba(4, 12, 23, 0.76);
-            padding: clamp(12px, 1.2vw, 16px);
-        }
-
-        .footer-left,
-        .footer-right {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            min-width: 0;
-            font-size: clamp(9px, 0.56vw, 11px);
-            font-weight: 800;
-            letter-spacing: 0.22em;
-            text-transform: uppercase;
             color: var(--muted-2);
         }
 
-        .footer-right {
-            justify-content: flex-end;
+        .hw-value {
+            margin: 2px 0 0;
+            font-size: 13px;
+            font-weight: 800;
+            color: #f8fafc;
+            word-break: break-word;
         }
 
-        .footer-right span,
-        .footer-left span {
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+        .hw-mini-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
         }
 
-        .info-note {
+        .hw-mini {
+            padding: 10px 12px;
+            border-radius: 13px;
+            border: 1px solid rgba(148, 163, 184, 0.10);
+            background: rgba(8, 13, 23, 0.85);
+        }
+
+        /* 侧栏守护总览卡（填满左栏，避免大片黑空洞） */
+        .guard-summary-card {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 12px;
+            background:
+                radial-gradient(circle at 85% 15%, var(--accent-soft), transparent 60%),
+                linear-gradient(180deg, rgba(16, 24, 40, 0.92), rgba(9, 14, 24, 0.96));
+        }
+
+        .summary-rows {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .summary-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 12px;
+            padding: 7px 10px;
+            border-radius: 10px;
+            background: rgba(8, 13, 23, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.08);
+        }
+
+        .summary-row span:first-child {
             color: var(--muted);
-            font-size: var(--copy-size);
-            line-height: 1.7;
         }
 
-        .accent-line {
-            width: 112px;
-            height: 4px;
+        .summary-row strong {
+            color: #f8fafc;
+            font-weight: 800;
+        }
+
+        /* 预设方案 */
+        .preset-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .preset-card {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 11px 13px;
+            border-radius: 13px;
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            background: rgba(8, 13, 23, 0.82);
+            color: var(--text);
+            text-align: left;
+            transition: border-color 0.18s, background-color 0.18s, transform 0.18s;
+        }
+
+        .preset-card:hover {
+            transform: translateY(-1px);
+            border-color: rgba(245, 158, 11, 0.35);
+            background: rgba(18, 28, 46, 0.92);
+        }
+
+        .preset-card.active {
+            border-color: var(--amber);
+            background: rgba(245, 158, 11, 0.13);
+            box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+        }
+
+        .preset-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .preset-name {
+            font-size: 14px;
+            font-weight: 800;
+            color: #ffffff;
+        }
+
+        .preset-card.active .preset-name {
+            color: #fbbf24;
+        }
+
+        .preset-badge {
+            font-size: 10px;
+            font-weight: 800;
+            padding: 2px 7px;
             border-radius: 999px;
-            background: linear-gradient(90deg, var(--accent), var(--accent-2));
-            margin-top: 14px;
+            background: rgba(245, 158, 11, 0.20);
+            color: #fcd34d;
         }
 
-        .header-stack h2 {
-            margin: 10px 0 0;
-            font-size: var(--title-size);
-            font-weight: 900;
-            letter-spacing: -0.04em;
-            color: white;
+        .preset-desc {
+            font-size: 12px;
+            color: var(--muted);
+            line-height: 1.4;
         }
 
-        .target-title {
-            font-size: clamp(30px, 3.2vw, 44px) !important;
-            letter-spacing: 0.16em !important;
+        /* ── Toggle 开关选项网格（2 列对齐不缺角） ── */
+        .toggle-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
         }
 
-        .chip {
-            padding: 10px 14px;
+        .toggle-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 11px 14px;
+            border-radius: 13px;
+            border: 1px solid rgba(148, 163, 184, 0.11);
+            background: rgba(8, 13, 23, 0.82);
+            cursor: pointer;
+            transition: border-color 0.18s, background-color 0.18s;
+        }
+
+        .toggle-item:hover {
+            border-color: rgba(148, 163, 184, 0.25);
+            background: rgba(15, 23, 40, 0.95);
+        }
+
+        .toggle-item.checked {
+            border-color: rgba(56, 189, 248, 0.28);
+            background: rgba(14, 24, 42, 0.95);
+        }
+
+        .toggle-item.disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
+        .toggle-item.full-span {
+            grid-column: span 2;
+        }
+
+        .toggle-text {
+            min-width: 0;
+        }
+
+        .toggle-title {
+            margin: 0;
+            font-size: 13px;
+            font-weight: 800;
+            color: #f8fafc;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .toggle-desc {
+            margin: 3px 0 0;
+            font-size: 11.5px;
+            line-height: 1.4;
+            color: var(--muted);
+        }
+
+        /* 自定义 Switch */
+        .switch {
+            position: relative;
+            width: 38px;
+            height: 22px;
+            flex: 0 0 auto;
+        }
+
+        .switch input {
+            position: absolute;
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .switch-track {
+            position: absolute;
+            inset: 0;
             border-radius: 999px;
+            background: rgba(51, 65, 85, 0.85);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            transition: background-color 0.18s, border-color 0.18s;
+        }
+
+        .switch-track::after {
+            content: "";
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 999px;
+            background: #cbd5e1;
+            transition: transform 0.18s ease, background-color 0.18s ease;
+        }
+
+        .switch input:checked + .switch-track {
+            background: rgba(245, 158, 11, 0.92);
+            border-color: rgba(251, 191, 36, 0.9);
+        }
+
+        .switch input:checked + .switch-track::after {
+            transform: translateX(16px);
+            background: #0b111d;
+        }
+
+        /* ── 步骤 2：2×2 战术游戏选择卡片 ── */
+        .route-legend {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .legend-tag {
+            padding: 5px 11px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            font-weight: 700;
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            background: rgba(15, 23, 42, 0.72);
+        }
+
+        .legend-tag.tencent {
+            border-color: rgba(56, 189, 248, 0.28);
+            color: #7dd3fc;
             background: rgba(56, 189, 248, 0.08);
-            border: 1px solid rgba(56, 189, 248, 0.2);
+        }
+
+        .legend-tag.steam {
+            border-color: rgba(245, 158, 11, 0.28);
+            color: #fcd34d;
+            background: rgba(245, 158, 11, 0.08);
+        }
+
+        .game-grid {
+            flex: 1;
+            min-height: 0;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-rows: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        .game-card {
+            --card-accent: #38bdf8;
+            --card-soft: rgba(56, 189, 248, 0.12);
+            --card-glow: rgba(56, 189, 248, 0.22);
+
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 16px 20px;
+            border-radius: 20px;
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            background:
+                radial-gradient(circle at 85% 20%, var(--card-soft), transparent 55%),
+                linear-gradient(180deg, rgba(17, 25, 40, 0.94), rgba(9, 14, 24, 0.97));
+            color: var(--text);
+            text-align: left;
+            overflow: hidden;
+            transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.22s ease;
+        }
+
+        .game-card::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+            background-size: 26px 26px;
+            mask-image: radial-gradient(circle at 75% 40%, black 0%, transparent 72%);
+            pointer-events: none;
+        }
+
+        .game-card:hover {
+            transform: translateY(-2px);
+            border-color: var(--border-hover);
+            box-shadow: 0 14px 30px rgba(2, 6, 23, 0.55);
+        }
+
+        .game-card.active {
+            border-color: var(--card-accent);
+            box-shadow:
+                0 0 0 1px var(--card-accent),
+                0 16px 36px -8px var(--card-glow),
+                inset 0 1px 0 rgba(255, 255, 255, 0.10);
+        }
+
+        .card-top {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .route-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(15, 23, 42, 0.78);
+            color: #cbd5e1;
+        }
+
+        .route-badge.tencent {
+            border-color: rgba(56, 189, 248, 0.30);
+            color: #7dd3fc;
+            background: rgba(56, 189, 248, 0.10);
+        }
+
+        .route-badge.steam {
+            border-color: rgba(245, 158, 11, 0.30);
+            color: #fcd34d;
+            background: rgba(245, 158, 11, 0.10);
+        }
+
+        .select-indicator {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+            color: var(--muted-2);
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            transition: all 0.18s ease;
+        }
+
+        .game-card.active .select-indicator {
+            background: var(--card-accent);
+            border-color: var(--card-accent);
+            color: #071018;
+        }
+
+        .card-hero {
+            position: relative;
+            z-index: 1;
+            flex: 1;
+            display: flex;
+            align-items: center;
+            padding: 6px 0;
+            min-height: 0;
+        }
+
+        .logo-stage {
+            width: 100%;
+            display: flex;
+            align-items: center;
+        }
+
+        .logo-stage svg {
+            max-width: 100%;
+            max-height: 76px;
+            height: auto;
+            display: block;
+            transition: transform 0.22s ease;
+        }
+
+        .game-card:hover .logo-stage svg,
+        .game-card.active .logo-stage svg {
+            transform: scale(1.03);
+        }
+
+        .card-bottom {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 10px;
+            padding-top: 10px;
+            border-top: 1px solid rgba(148, 163, 184, 0.10);
+        }
+
+        .game-meta h3 {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 800;
+            color: #ffffff;
+        }
+
+        .game-exe {
+            margin: 3px 0 0;
+            font-family: "Cascadia Mono", Consolas, monospace;
+            font-size: 11px;
+            color: var(--muted-2);
+        }
+
+        .feature-tags {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            gap: 5px;
+        }
+
+        .feature-tag {
+            padding: 3px 8px;
+            border-radius: 7px;
+            font-size: 11px;
+            font-weight: 600;
+            color: #cbd5e1;
+            background: rgba(15, 23, 42, 0.82);
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            white-space: nowrap;
+        }
+
+        /* ── 步骤 3：统一宽度配置页 ── */
+        .step3-bottom-grid {
+            display: grid;
+            grid-template-columns: 1.08fr 0.92fr;
+            gap: 12px;
+        }
+
+        .custom-add-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .custom-input {
+            flex: 1;
+            min-width: 120px;
+            padding: 9px 12px;
+            border-radius: 10px;
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(8, 13, 23, 0.9);
+            color: #f8fafc;
+            font-size: 13px;
+            outline: none;
+        }
+
+        .custom-input:focus {
+            border-color: var(--blue);
+        }
+
+        .custom-priority {
+            padding: 9px 10px;
+            border-radius: 10px;
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(8, 13, 23, 0.9);
+            color: #f8fafc;
+            font-size: 13px;
+            outline: none;
+        }
+
+        .custom-list {
+            list-style: none;
+            margin: 10px 0 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-height: 120px;
+            overflow-y: auto;
+        }
+
+        .custom-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            border-radius: 9px;
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            background: rgba(8, 13, 23, 0.85);
+        }
+
+        .custom-item-name {
+            flex: 1;
+            font-size: 13px;
+            font-weight: 700;
+            color: #ffffff;
+            word-break: break-all;
+        }
+
+        .custom-item-pri {
+            font-size: 11px;
+            font-weight: 800;
+            padding: 3px 8px;
+            border-radius: 999px;
+            background: rgba(56, 189, 248, 0.14);
             color: #bae6fd;
-            font-size: clamp(9px, 0.56vw, 11px);
-            font-weight: 900;
-            letter-spacing: 0.28em;
-            text-transform: uppercase;
         }
 
-        .cta {
-            box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.28);
+        .custom-item-del {
+            width: 24px;
+            height: 24px;
+            border-radius: 7px;
+            display: grid;
+            place-items: center;
+            background: rgba(251, 113, 133, 0.14);
+            color: var(--danger);
         }
 
-        .icon {
-            width: 20px;
-            height: 20px;
-            display: inline-block;
-            vertical-align: middle;
+        .custom-item-del:hover {
+            background: rgba(251, 113, 133, 0.28);
+            color: #fecdd3;
         }
 
-        @media (max-width: 1280px) {
-            .grid-two {
-                grid-template-columns: minmax(260px, 0.92fr) minmax(0, 1.2fr);
-            }
-
-            .options-grid,
-            .options-grid.two,
-            .options-grid.three,
-            .options-grid.four {
-                grid-template-columns: 1fr 1fr;
-            }
-        }
-
-        @media (max-width: 1120px) {
-            .target-grid {
-                grid-template-columns: 1fr 1fr;
-                grid-template-rows: repeat(2, minmax(0, 1fr));
-            }
-
-            .step-two .target-grid {
-                padding: 0 clamp(8px, 0.8vw, 14px);
-            }
-        }
-
-        /* 中等高度屏（1080p 等）：进一步压缩让三步内容一屏放下 */
-        @media (max-height: 900px) {
-            .profile-header {
-                padding-bottom: 8px;
-            }
-
-            .profile-header h2 {
-                font-size: 22px !important;
-                margin-top: 4px !important;
-            }
-
-            .profile-card {
-                padding: 10px 12px;
-            }
-
-            .card-title {
-                margin-bottom: 8px;
-            }
-
-            .option {
-                padding: 8px 10px;
-            }
-
-            .option h4 {
-                font-size: 12px;
-            }
-
-            .option p {
-                font-size: 0.68rem;
-                margin-top: 2px;
-            }
-
-            .scan-interval-card .card-subtitle,
-            .custom-card .card-subtitle {
-                margin: 2px 0 8px;
-                font-size: 0.78rem;
-            }
-
-            .interval-chip {
-                padding: 3px 8px;
-                font-size: 0.72rem;
-            }
-
-            .interval-hint {
-                margin: 8px 0 0;
-                font-size: 0.76rem;
-            }
-
-            .custom-item {
-                padding: 6px 10px;
-            }
-
-            .step-three-layout {
-                gap: 8px;
-            }
-
-            .step-footer {
-                padding-top: 0;
-            }
-        }
-
-        @media (max-width: 980px), (max-height: 760px) {
-            body {
-                overflow: auto;
-            }
-
-            #root {
-                padding: 0;
-            }
-
-            .app-shell {
-                width: 100%;
-                height: auto;
-                min-height: 100vh;
-                border-radius: 0;
-            }
-
-            .grid-two,
-            .target-grid,
-            .options-grid,
-            .options-grid.two,
-            .options-grid.three,
-            .options-grid.four {
-                grid-template-columns: 1fr;
-            }
-
-            .target-grid {
-                grid-template-rows: none;
-                padding: 12px 0;
-            }
-
-            .target {
-                height: auto;
-                min-height: 200px;
-            }
-
-            .step-two .header-stack {
-                position: static;
-                max-width: none;
-                padding: var(--page-pad) var(--page-pad) 0;
-            }
-
-            .step-two .target-grid {
-                position: static;
-                inset: auto;
-                padding: 12px var(--page-pad);
-            }
-
-            .step-two .step-footer {
-                position: static;
-                left: auto;
-                right: auto;
-                bottom: auto;
-                padding: 6px var(--page-pad) var(--page-pad);
-            }
-
-            .topbar,
-            .footer,
-            .step-footer,
-            .profile-header {
-                flex-direction: column;
-                align-items: flex-start;
-            }
-
-            .topbar-right {
-                width: 100%;
-                justify-content: space-between;
-            }
-
-            .footer-right {
-                justify-content: flex-start;
-                flex-wrap: wrap;
-            }
-        }
-
-        @media (max-width: 720px) {
-            .window-controls {
-                width: 100%;
-                justify-content: flex-end;
-            }
-
-            .target {
-                min-height: 180px;
-                height: auto;
-            }
-        }
-
-        /* ── 扫描间隔设置（对齐颗粒度） ── */
-        .scan-interval-card {
-            margin-top: 0;
-        }
-
-        .scan-interval-card .card-subtitle {
-            margin: 4px 0 16px;
-            font-size: 0.88rem;
-            color: var(--muted);
-            line-height: 1.5;
+        .custom-empty {
+            margin: 10px 0 0;
+            font-size: 12px;
+            color: var(--muted-2);
         }
 
         .scan-interval-row {
             display: flex;
             flex-wrap: wrap;
             align-items: center;
-            gap: 14px;
+            gap: 10px;
         }
 
         .interval-presets {
@@ -947,53 +967,44 @@
         }
 
         .interval-chip {
-            padding: 4px 10px;
+            padding: 5px 10px;
             border-radius: 999px;
-            border: 1px solid var(--border);
-            background: var(--panel-3);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(8, 13, 23, 0.85);
             color: var(--text);
-            font-size: 0.76rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.15s;
+            font-size: 12px;
+            font-weight: 700;
         }
 
         .interval-chip:hover {
-            border-color: var(--accent);
-            background: rgba(245, 158, 11, 0.12);
+            border-color: var(--amber);
         }
 
         .interval-chip.active {
-            border-color: var(--accent);
+            border-color: var(--amber);
             background: rgba(245, 158, 11, 0.18);
-            color: var(--accent);
-            box-shadow: 0 0 12px rgba(245, 158, 11, 0.25);
+            color: #fbbf24;
         }
 
         .interval-custom {
             display: flex;
             align-items: center;
             gap: 6px;
+            font-size: 12px;
             color: var(--muted);
-            font-size: 0.82rem;
-        }
-
-        .interval-custom label {
-            white-space: nowrap;
         }
 
         .interval-input {
-            width: 70px;
-            padding: 5px 8px;
+            width: 64px;
+            padding: 5px 6px;
             border-radius: 8px;
-            border: 1px solid var(--border);
-            background: var(--panel-2);
-            color: var(--text);
-            font-size: 0.88rem;
-            font-weight: 600;
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            background: rgba(8, 13, 23, 0.9);
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 700;
             text-align: center;
             outline: none;
-            transition: border-color 0.15s;
             -moz-appearance: textfield;
         }
 
@@ -1003,194 +1014,219 @@
             margin: 0;
         }
 
-        .interval-input:focus {
-            border-color: var(--accent-2);
-        }
-
         .interval-hint {
-            margin: 12px 0 0;
-            font-size: 0.82rem;
+            margin: 10px 0 0;
+            font-size: 12px;
             color: var(--muted);
         }
 
         .interval-hint strong {
-            color: var(--accent);
-            font-weight: 700;
+            color: #fbbf24;
         }
 
-        /* ── 优化方案（预设） ── */
-        .preset-hint {
-            margin: 0 0 14px;
-            font-size: 0.85rem;
+        /* ── 底部操作栏 & 状态栏 ── */
+        .step-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding-top: 2px;
+            flex-shrink: 0;
+        }
+
+        .action-group {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .selected-summary {
+            font-size: 13px;
             color: var(--muted);
-            line-height: 1.5;
         }
 
-        .preset-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 8px;
+        .selected-summary strong {
+            color: #ffffff;
+            font-weight: 800;
         }
 
-        .preset-card {
-            display: flex;
-            flex-direction: column;
-            gap: 3px;
-            padding: 10px 12px;
-            border-radius: 14px;
-            border: 1px solid var(--border);
-            background: var(--panel-3);
-            color: var(--text);
-            text-align: left;
-            transition: all 0.18s;
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            padding: 10px 18px;
+            border-radius: 12px;
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: 0.03em;
+            transition: transform 0.16s ease, filter 0.16s ease, background-color 0.16s ease;
         }
 
-        .preset-card:hover {
-            border-color: var(--accent);
-            background: rgba(245, 158, 11, 0.1);
+        .btn-ghost {
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(15, 23, 42, 0.78);
+            color: #cbd5e1;
+        }
+
+        .btn-ghost:hover {
+            background: rgba(30, 41, 59, 0.95);
+            color: #ffffff;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--accent), #38bdf8);
+            color: #ffffff;
+            box-shadow: 0 10px 24px var(--accent-glow);
+        }
+
+        .btn-primary:hover {
             transform: translateY(-1px);
+            filter: brightness(1.06);
         }
 
-        .preset-card.active {
-            border-color: var(--accent);
-            background: rgba(245, 158, 11, 0.18);
-            box-shadow: 0 0 14px rgba(245, 158, 11, 0.22);
+        .btn-danger {
+            background: linear-gradient(135deg, #e11d48, #f97316);
+            color: #ffffff;
+            box-shadow: 0 10px 24px rgba(225, 29, 72, 0.28);
         }
 
-        .preset-name {
-            font-size: 0.88rem;
-            font-weight: 800;
-            color: white;
-        }
-
-        .preset-card.active .preset-name {
-            color: var(--accent);
-        }
-
-        .preset-desc {
-            font-size: 0.64rem;
-            color: var(--muted-2);
-            line-height: 1.35;
-        }
-
-        /* ── 自定义进程压制 ── */
-        .custom-card {
-            margin-top: 0;
-        }
-
-        .custom-add-row {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .custom-input {
-            flex: 1;
-            min-width: 160px;
-            padding: 10px 14px;
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            background: var(--panel-2);
-            color: var(--text);
-            font-size: 0.9rem;
-            outline: none;
-            transition: border-color 0.15s;
-        }
-
-        .custom-input:focus {
-            border-color: var(--accent-2);
-        }
-
-        .custom-priority {
-            padding: 10px 12px;
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            background: var(--panel-2);
-            color: var(--text);
-            font-size: 0.9rem;
-            outline: none;
-        }
-
-        .custom-list {
-            list-style: none;
-            margin: 14px 0 0;
-            padding: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .custom-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 8px 12px;
+        .btn-sm {
+            padding: 8px 14px;
+            font-size: 12px;
             border-radius: 10px;
-            border: 1px solid var(--border);
-            background: var(--panel-2);
         }
 
-        .custom-item-name {
-            flex: 1;
-            font-weight: 700;
-            font-size: 0.9rem;
-            color: white;
-            word-break: break-all;
-        }
-
-        .custom-item-pri {
-            font-size: 0.72rem;
-            font-weight: 800;
-            letter-spacing: 0.06em;
-            padding: 4px 10px;
-            border-radius: 999px;
-            background: rgba(56, 189, 248, 0.14);
-            color: #bae6fd;
-        }
-
-        .custom-item-del {
-            width: 26px;
-            height: 26px;
-            border-radius: 8px;
-            display: grid;
-            place-items: center;
-            background: rgba(251, 113, 133, 0.12);
-            color: var(--danger);
-            transition: 0.15s;
-        }
-
-        .custom-item-del:hover {
-            background: rgba(251, 113, 133, 0.26);
-            color: #fecdd3;
-        }
-
-        .custom-empty {
-            margin: 14px 0 0;
-            font-size: 0.85rem;
+        .statusbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 9px 20px;
+            border-top: 1px solid rgba(148, 163, 184, 0.08);
+            background: rgba(4, 8, 16, 0.92);
+            font-size: 12px;
             color: var(--muted-2);
+            flex-shrink: 0;
+        }
+
+        .statusbar-left, .statusbar-right {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            min-width: 0;
+        }
+
+        .statusbar-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .icon {
+            display: inline-block;
+            vertical-align: middle;
+            flex-shrink: 0;
+        }
+
+        @media (max-width: 1080px) {
+            .topbar {
+                grid-template-columns: 1fr auto;
+            }
+            .stepper {
+                display: none;
+            }
+            .step1-grid {
+                grid-template-columns: 290px minmax(0, 1fr);
+            }
+            .step3-bottom-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (max-width: 900px) {
+            body { overflow: auto; }
+            .app-shell { height: auto; min-height: 100vh; border-radius: 0; }
+            .step1-grid, .toggle-grid, .preset-grid, .game-grid {
+                grid-template-columns: 1fr;
+                grid-template-rows: auto;
+            }
+            .toggle-item.full-span { grid-column: auto; }
+            .section-head, .step-actions, .statusbar {
+                flex-direction: column;
+                align-items: flex-start;
+            }
         }
     </style>
 </head>
 <body>
     <div id="root"></div>
     <script>
-        const gameNames = {
-            delta: "三角洲行动",
-            pubg: "绝地求生",
-            valorant: "无畏契约",
-            cs2: "CS2"
+        const gameMeta = {
+            valorant: {
+                id: "valorant",
+                name: "无畏契约",
+                enName: "VALORANT",
+                exe: "VALORANT-Win64-Shipping.exe",
+                route: "tencent",
+                routeLabel: "腾讯 · ACE 路线",
+                accent: "#ff4655",
+                soft: "rgba(255, 70, 85, 0.16)",
+                glow: "rgba(255, 70, 85, 0.30)",
+                features: ["压制 ACE / SGuard", "压制 WeGame", "P 核高优调度"],
+                svg: '<svg viewBox="0 0 410 92" width="350" height="76" xmlns="http://www.w3.org/2000/svg"><g transform="translate(2, 10)"><path d="M6 12L31 44V62L6 30V12Z" fill="#FF4655"/><path d="M66 12L41 44V62L66 30V12Z" fill="#FF4655"/><path d="M23 50H49L36 66L23 50Z" fill="#FF4655" opacity="0.88"/></g><text x="86" y="55" fill="#F8FAFC" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="900" font-size="38" letter-spacing="4">VALORANT</text><text x="88" y="75" fill="#FF6B77" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="700" font-size="11" letter-spacing="3.2">RIOT · TENCENT TACTICAL FPS</text></svg>'
+            },
+            delta: {
+                id: "delta",
+                name: "三角洲行动",
+                enName: "DELTA FORCE",
+                exe: "DeltaForce.exe",
+                route: "tencent",
+                routeLabel: "腾讯 · ACE 路线",
+                accent: "#10b981",
+                soft: "rgba(16, 185, 129, 0.16)",
+                glow: "rgba(16, 185, 129, 0.28)",
+                features: ["压制 ACE / TenSafe", "压制 WeGame", "避开末核高优"],
+                svg: '<svg viewBox="0 0 390 92" width="340" height="76" xmlns="http://www.w3.org/2000/svg"><g transform="translate(4, 11)"><polygon points="34,4 64,62 49,62 34,32 19,62 4,62" fill="#10B981"/><polygon points="34,40 45,62 23,62" fill="#E2E8F0"/></g><text x="84" y="48" fill="#F8FAFC" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="900" font-size="33" letter-spacing="2.5">DELTA FORCE</text><rect x="86" y="58" width="28" height="3" rx="1.5" fill="#10B981"/><text x="122" y="64" fill="#6EE7B7" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="700" font-size="11" letter-spacing="3.2">TACTICAL EXTRACTION OPS</text></svg>'
+            },
+            cs2: {
+                id: "cs2",
+                name: "CS2",
+                enName: "COUNTER-STRIKE 2",
+                exe: "cs2.exe",
+                route: "steam",
+                routeLabel: "Steam 路线",
+                accent: "#f97316",
+                soft: "rgba(249, 115, 22, 0.16)",
+                glow: "rgba(249, 115, 22, 0.30)",
+                features: ["压制 SteamWebHelper", "高优全核调度", "支持 E 核隔离"],
+                svg: '<svg viewBox="0 0 380 92" width="335" height="76" xmlns="http://www.w3.org/2000/svg"><text x="4" y="42" fill="#E2E8F0" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="900" font-size="25" letter-spacing="3">COUNTER-STRIKE</text><text x="6" y="64" fill="#94A3B8" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="700" font-size="11" letter-spacing="4">VALVE SOURCE 2 ENGINE</text><g transform="translate(268, 12)"><rect x="0" y="0" width="66" height="66" rx="14" fill="rgba(249, 115, 22, 0.16)" stroke="#F97316" stroke-width="2.5"/><text x="33" y="48" text-anchor="middle" fill="#FB923C" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="900" font-size="44">2</text></g></svg>'
+            },
+            pubg: {
+                id: "pubg",
+                name: "绝地求生",
+                enName: "PUBG: BATTLEGROUNDS",
+                exe: "TslGame.exe",
+                route: "steam",
+                routeLabel: "Steam 路线",
+                accent: "#f59e0b",
+                soft: "rgba(245, 158, 11, 0.16)",
+                glow: "rgba(245, 158, 11, 0.28)",
+                features: ["压制 Steam 后台", "高优全核调度", "支持 E 核隔离"],
+                svg: '<svg viewBox="0 0 380 92" width="335" height="76" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="16" width="96" height="34" rx="5" fill="#F59E0B"/><text x="52" y="41" text-anchor="middle" fill="#090D16" font-family="\'Segoe UI\', Impact, sans-serif" font-weight="900" font-size="25" letter-spacing="2">PUBG</text><text x="4" y="75" fill="#F8FAFC" font-family="\'Segoe UI\', Arial, sans-serif" font-weight="900" font-size="26" letter-spacing="1.8">BATTLEGROUNDS</text></svg>'
+            }
         };
 
+        const gameOrder = ["valorant", "delta", "cs2", "pubg"];
+
         const iconPaths = {
-            rocket: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.71.79-1.81.2-2.55L4.5 16.5z M16.5 4.5c1.5-1.26 2-5 2-5s-3.74.5-5 2c-.71.71-.79 1.81-.2 2.55l3.2 3.2z M15 15l-3.5-3.5 M8 20l2-2 M20 8l-2 2 M9 15L4 10l11-6 6 6-6 11-5-5z" />',
-            activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2" />',
-            chevronRight: '<path d="m9 18 6-6-6-6" />',
-            chevronLeft: '<path d="m15 18-6-6 6-6" />',
-            shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />',
             zap: '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />',
+            activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2" />',
+            shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />',
             lock: '<rect width="18" height="11" x="3" y="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />',
-            alert: '<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />',
             cpu: '<rect width="16" height="16" x="4" y="4" rx="2" /><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3" />',
             monitor: '<rect width="20" height="14" x="2" y="3" rx="2" /><path d="M8 21h8M12 17v4" />',
             minus: '<path d="M5 12h14" />',
@@ -1238,7 +1274,6 @@
             }
         };
 
-        // 预设方案：一键套用整套配置
         const presets = {
             balanced: {
                 label: "均衡",
@@ -1285,11 +1320,15 @@
 
         function icon(name, size) {
             const path = iconPaths[name] || "";
-            return '<svg class="icon" xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + path + "</svg>";
+            return '<svg class="icon" xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + path + "</svg>";
         }
 
         function isTencentGame(gameId) {
             return gameId === "valorant" || gameId === "delta";
+        }
+
+        function currentGameMeta() {
+            return gameMeta[app.state.selectedGame] || gameMeta.valorant;
         }
 
         function mergeState(nextState) {
@@ -1328,7 +1367,6 @@
             if (key === "disableEcores" && !app.state.hardware.hybrid) {
                 return;
             }
-
             app.state.settings[key] = enabled;
             app.profile = "custom";
             sendMessage("setting|" + key + "|" + (enabled ? "1" : "0"));
@@ -1345,13 +1383,9 @@
             render();
         }
 
-        // 一键套用预设方案
         function applyPreset(name) {
             const preset = presets[name];
-            if (!preset) {
-                return;
-            }
-
+            if (!preset) return;
             Object.keys(preset.settings).forEach(function(key) {
                 const value = preset.settings[key];
                 if (key === "scanInterval") {
@@ -1359,16 +1393,11 @@
                     sendMessage("setting|" + key + "|" + value);
                     return;
                 }
-                if (key === "disableHpet" && !app.state.hardware.hpetAvailable) {
-                    return;
-                }
-                if (key === "disableEcores" && !app.state.hardware.hybrid) {
-                    return;
-                }
+                if (key === "disableHpet" && !app.state.hardware.hpetAvailable) return;
+                if (key === "disableEcores" && !app.state.hardware.hybrid) return;
                 app.state.settings[key] = value;
                 sendMessage("setting|" + key + "|" + (value ? "1" : "0"));
             });
-
             app.profile = name;
             render();
         }
@@ -1391,13 +1420,43 @@
             sendMessage("action|execute");
         }
 
-        function optionCard(key, title, description, disabled) {
+        function escapeHtml(value) {
+            return String(value)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function isValidProcessName(name) {
+            if (!name || name.length > 64) return false;
+            if (/[\x00-\x1f\x7f|=\\/:*?"<>]/.test(name)) return false;
+            const protectedList = [
+                "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
+                "services.exe", "lsass.exe", "lsaiso.exe", "svchost.exe",
+                "winlogon.exe", "dwm.exe", "fontdrvhost.exe", "audiodg.exe",
+                "spoolsv.exe", "explorer.exe", "sihost.exe", "taskhostw.exe",
+                "ctfmon.exe", "searchindexer.exe", "securityhealthservice.exe",
+                "msmpeng.exe", "nissrv.exe", "wudfhost.exe", "conhost.exe",
+                "lyb_engine2.0.exe"
+            ];
+            return protectedList.indexOf(name.toLowerCase()) === -1;
+        }
+
+        function toggleCard(key, title, description, disabled, extraClass) {
             const checked = !!app.state.settings[key];
             return [
-                '<label class="option', disabled ? ' disabled' : '', '">',
-                '<input type="checkbox" data-setting="', key, '" ', checked ? "checked" : "", disabled ? " disabled" : "", " />",
-                '<div><h4>', title, disabled ? " " + icon("alert", 12) : "", '</h4><p>', description, "</p></div>",
-                "</label>"
+                '<label class="toggle-item', checked && !disabled ? " checked" : "", disabled ? " disabled" : "", extraClass ? " " + extraClass : "", '">',
+                '<div class="toggle-text">',
+                '<h4 class="toggle-title">', title, '</h4>',
+                '<p class="toggle-desc">', description, '</p>',
+                '</div>',
+                '<span class="switch">',
+                '<input type="checkbox" data-setting="', key, '" ', checked ? "checked" : "", disabled ? " disabled" : "", ' />',
+                '<span class="switch-track"></span>',
+                '</span>',
+                '</label>'
             ].join("");
         }
 
@@ -1405,16 +1464,33 @@
             if (!app.isNative) {
                 return "";
             }
-
             return [
                 '<div class="window-controls" data-no-drag="1">',
-                '<button class="window-btn" type="button" data-window="minimize" aria-label="最小化">', icon("minus", 14), "</button>",
+                '<button class="window-btn" type="button" data-window="minimize" aria-label="最小化">', icon("minus", 14), '</button>',
                 '<button class="window-btn" type="button" data-window="toggleMaximize" aria-label="', app.state.window.maximized ? "还原" : "最大化", '">',
                 app.state.window.maximized ? icon("restore", 14) : icon("square", 14),
-                "</button>",
-                '<button class="window-btn close" type="button" data-window="close" aria-label="关闭">', icon("close", 14), "</button>",
-                "</div>"
+                '</button>',
+                '<button class="window-btn close" type="button" data-window="close" aria-label="关闭">', icon("close", 14), '</button>',
+                '</div>'
             ].join("");
+        }
+
+        function renderStepper() {
+            const steps = [
+                { id: 1, label: "全局优化" },
+                { id: 2, label: "选择游戏" },
+                { id: 3, label: "配置与守护" }
+            ];
+            return '<nav class="stepper" data-no-drag="1" aria-label="步骤导航">' +
+                steps.map(function(s, idx) {
+                    const active = app.step === s.id;
+                    const done = app.step > s.id;
+                    const cls = active ? "active" : (done ? "done" : "");
+                    const badge = done ? "✓" : String(s.id);
+                    return (idx > 0 ? '<span class="step-sep"></span>' : '') +
+                        '<button type="button" class="step-pill ' + cls + '" data-step="' + s.id + '"><span class="num">' + badge + '</span>' + s.label + '</button>';
+                }).join("") +
+                '</nav>';
         }
 
         function formatScaleLabel() {
@@ -1423,6 +1499,14 @@
         }
 
         function renderStepOne() {
+            const globalKeys = ["sysPower", "sysVbs", "sysVsync", "edgeSuppress", "disableHpet", "gameDvr", "gameMode", "qosLimit", "timerRes", "systemAnim"];
+            const enabledCount = globalKeys.filter(function(k) {
+                if (k === "disableHpet" && !app.state.hardware.hpetAvailable) return false;
+                return !!app.state.settings[k];
+            }).length;
+            const current = currentGameMeta();
+            const profileLabel = presets[app.profile] ? presets[app.profile].label : "自定义";
+
             const options = [
                 ["sysPower", "卓越性能电源计划", "切换到高性能电源配置，减少降频和节能干扰。", false],
                 ["sysVbs", "关闭 VBS", "释放虚拟化安全占用的 CPU 资源。", false],
@@ -1438,109 +1522,118 @@
 
             const presetCards = Object.keys(presets).map(function(name) {
                 const preset = presets[name];
+                const active = app.profile === name;
                 return [
-                    '<button class="preset-card', app.profile === name ? " active" : "", '" data-preset="', name, '">',
-                    '<span class="preset-name">', preset.label, "</span>",
-                    '<span class="preset-desc">', preset.desc, "</span>",
-                    "</button>"
+                    '<button type="button" class="preset-card', active ? " active" : "", '" data-preset="', name, '">',
+                    '<div class="preset-head"><span class="preset-name">', preset.label, '</span>', active ? '<span class="preset-badge">当前</span>' : '', '</div>',
+                    '<span class="preset-desc">', preset.desc, '</span>',
+                    '</button>'
                 ].join("");
             }).join("");
 
-            const profileLabel = presets[app.profile] ? presets[app.profile].label : "自定义";
-
             return [
-                '<div class="page"><div class="grid-two">',
-                '<div class="column">',
-                '<section class="card hardware-card">',
-                '<h3 class="card-title">', icon("activity", 16), " 硬件扫描</h3>",
-                '<div class="hw-row">',
-                '<div class="hw-icon">', icon("cpu", 20), "</div>",
-                '<div style="min-width:0"><p class="label">处理器</p><p class="value">', escapeHtml(app.state.hardware.cpu), "</p></div>",
-                "</div>",
-                '<div class="hw-row">',
-                '<div class="hw-icon">', icon("monitor", 20), "</div>",
-                '<div style="min-width:0"><p class="label">显卡</p><p class="value">', escapeHtml(app.state.hardware.gpu), "</p></div>",
-                "</div>",
-                '<div class="hardware-grid" style="margin-top:4px">',
-                '<div class="mini-card"><p class="label">内存频率</p><p class="value">', escapeHtml(app.state.hardware.memoryLabel), "</p></div>",
-                '<div class="mini-card"><p class="label">大小核</p><p class="value">', app.state.hardware.hybrid ? "是" : "否", "</p></div>",
-                "</div>",
-                '<div class="hw-status">',
-                '<span>优化方案 · ', escapeHtml(profileLabel), "</span>",
-                '<span><span class="dot', app.state.running ? "" : " off", '"></span>', app.state.running ? "守护运行中" : "守护未启动", "</span>",
-                "</div>",
-                "</section>",
-                "</div>",
-                '<div class="column">',
-                '<div class="header-stack"><p class="eyebrow">步骤 01</p><h2>全局系统优化</h2></div>',
+                '<div class="page">',
+                '<div class="section-head">',
+                '<div><p class="section-eyebrow">STEP 01 · SYSTEM OPTIMIZATION</p><h2 class="section-title">全局系统优化</h2><p class="section-desc">先确认硬件状态并套用系统优化方案，停止守护后所有系统修改会自动还原。</p></div>',
+                '<button class="btn btn-primary" type="button" data-step="2">下一步：选择游戏 →</button>',
+                '</div>',
+                '<div class="step1-grid">',
+                '<div class="sidebar-col">',
+                '<section class="card">',
+                '<h3 class="card-title"><span class="card-title-left">', icon("activity", 15), ' 硬件扫描</span></h3>',
+                '<div class="hw-list">',
+                '<div class="hw-item"><div class="hw-icon">', icon("cpu", 18), '</div><div style="min-width:0"><p class="hw-label">处理器</p><p class="hw-value">', escapeHtml(app.state.hardware.cpu), '</p></div></div>',
+                '<div class="hw-item"><div class="hw-icon">', icon("monitor", 18), '</div><div style="min-width:0"><p class="hw-label">显卡</p><p class="hw-value">', escapeHtml(app.state.hardware.gpu), '</p></div></div>',
+                '<div class="hw-mini-grid">',
+                '<div class="hw-mini"><p class="hw-label">内存频率</p><p class="hw-value">', escapeHtml(app.state.hardware.memoryLabel), '</p></div>',
+                '<div class="hw-mini"><p class="hw-label">大小核架构</p><p class="hw-value">', app.state.hardware.hybrid ? "是" : "否", '</p></div>',
+                '</div></div></section>',
+                '<section class="card guard-summary-card">',
+                '<div>',
+                '<h3 class="card-title"><span class="card-title-left">', icon("shield", 15), ' 守护总览</span></h3>',
+                '<div class="summary-rows">',
+                '<div class="summary-row"><span>当前方案</span><strong>', escapeHtml(profileLabel), '</strong></div>',
+                '<div class="summary-row"><span>系统优化已开</span><strong>', enabledCount, ' / 10 项</strong></div>',
+                '<div class="summary-row"><span>目标游戏</span><strong>', escapeHtml(current.name), '</strong></div>',
+                '<div class="summary-row"><span>运行状态</span><strong>', app.state.running ? "守护运行中" : "待命中", '</strong></div>',
+                '</div></div>',
+                '<button class="btn ', app.state.running ? "btn-danger" : "btn-ghost", ' btn-sm" type="button" data-action="execute">',
+                app.state.running ? "停止守护并恢复设置" : "直接按当前配置启动守护",
+                '</button>',
+                '</section>',
+                '</div>',
+                '<div class="main-col">',
                 '<div class="main-scroll">',
                 '<section class="card">',
-                '<h3 class="card-title">', icon("zap", 16), " 优化方案</h3>",
-                '<p class="preset-hint">一键套用，之后仍可手动微调。</p>',
-                '<div class="preset-grid">', presetCards, "</div>",
-                "</section>",
+                '<h3 class="card-title"><span class="card-title-left">', icon("zap", 15), ' 优化方案预设</span></h3>',
+                '<p class="card-sub">一键套用整套参数，套用后仍可在下方手动开关微调。</p>',
+                '<div class="preset-grid">', presetCards, '</div>',
+                '</section>',
                 '<section class="card">',
-                '<h3 class="card-title">', icon("activity", 16), " 手动微调</h3>",
-                '<div class="options-grid four">',
-                options.map(function(item) { return optionCard(item[0], item[1], item[2], item[3]); }).join(""),
+                '<h3 class="card-title"><span class="card-title-left">', icon("activity", 15), ' 系统级开关微调</span></h3>',
+                '<div class="toggle-grid">',
+                options.map(function(item) { return toggleCard(item[0], item[1], item[2], item[3], ""); }).join(""),
                 '</div></section>',
-                "</div>",
-                '<div class="actions"><button class="btn btn-primary" data-step="2">下一步：选择游戏 ', icon("chevronRight", 18), "</button></div>",
-                "</div></div></div>"
+                '</div></div></div></div>'
             ].join("");
         }
 
         function renderStepTwo() {
-            const gameLogoMap = {
-                valorant: "valorant_logo.png",
-                delta: "deltaforce_logo.png",
-                cs2: "cs2_logo.png",
-                pubg: "pubg_logo.png"
-            };
-            const targets = Object.keys(gameNames).map(function(gameId) {
+            const current = currentGameMeta();
+            const cardsHtml = gameOrder.map(function(gameId) {
+                const g = gameMeta[gameId];
                 const active = app.state.selectedGame === gameId;
                 return [
-                    '<button class="target', active ? " active" : "", '" data-game="', gameId, '">',
-                    '<div class="logo-wrap"><img src="', gameLogoMap[gameId], '" alt="', gameNames[gameId], '" draggable="false" /></div>',
-                    '<div class="target-label">',
-                    '<p class="eyebrow">目标游戏</p>',
-                    "<h3>", gameNames[gameId], "</h3>",
-                    "<p>", active ? "当前已选中" : "点击切换", "</p>",
-                    "</div></button>"
+                    '<button type="button" class="game-card', active ? " active" : "", '" data-game="', g.id, '" style="--card-accent:', g.accent, ';--card-soft:', g.soft, ';--card-glow:', g.glow, ';">',
+                    '<div class="card-top">',
+                    '<span class="route-badge ', g.route, '">', g.routeLabel, '</span>',
+                    '<span class="select-indicator">', active ? "✓ 当前已选中" : "点击选择", '</span>',
+                    '</div>',
+                    '<div class="card-hero"><div class="logo-stage">', g.svg, '</div></div>',
+                    '<div class="card-bottom">',
+                    '<div class="game-meta"><h3>', g.name, '</h3><p class="game-exe">', g.exe, '</p></div>',
+                    '<div class="feature-tags">', g.features.map(function(f) { return '<span class="feature-tag">' + f + '</span>'; }).join(""), '</div>',
+                    '</div>',
+                    '</button>'
                 ].join("");
             }).join("");
 
             return [
-                '<div class="page step-two">',
-                '<div class="step-two-inner">',
-                '<div class="header-stack"><p class="eyebrow">步骤 02</p><h2 class="target-title">选择目标游戏</h2><div class="accent-line"></div></div>',
-                '<div class="target-grid">', targets, "</div>",
-                '<div class="step-footer">',
-                '<button class="btn btn-secondary" data-step="1">', icon("chevronLeft", 14), " 返回</button>",
-                '<button class="btn btn-primary" data-step="3">进入游戏配置</button>',
-                "</div></div></div>"
+                '<div class="page">',
+                '<div class="section-head">',
+                '<div><p class="section-eyebrow">STEP 02 · TARGET GAME</p><h2 class="section-title">选择你要优化的目标游戏</h2><p class="section-desc">点击卡片切换目标，系统会自动匹配对应的反作弊 / 平台压制策略与 CPU 核心调度。</p></div>',
+                '<div class="route-legend"><span class="legend-tag tencent">腾讯系 · 压制 ACE &amp; WeGame</span><span class="legend-tag steam">Steam · 压制平台后台</span></div>',
+                '</div>',
+                '<div class="game-grid">', cardsHtml, '</div>',
+                '<div class="step-actions">',
+                '<button class="btn btn-ghost" type="button" data-step="1">← 上一步：全局优化</button>',
+                '<div class="action-group">',
+                '<span class="selected-summary">已选：<strong>', current.name, '</strong>（', current.routeLabel, '）</span>',
+                '<button class="btn btn-primary" type="button" data-step="3">进入游戏配置 →</button>',
+                '</div></div></div>'
             ].join("");
         }
 
         function renderStepThree() {
-            const options = isTencentGame(app.state.selectedGame)
+            const current = currentGameMeta();
+            const isTencent = isTencentGame(app.state.selectedGame);
+            const options = isTencent
                 ? [
-                    ["aceSuppress", "ACE 进程压制", "把 ACE 相关进程尽量压到最不重要的核心上。", false],
-                    ["weGameSuppress", "WeGame 压制", "把 browser.exe 和 wegame.exe 压到最后一个核心，并降低优先级。", false],
-                    ["gameAvoid", "游戏进程优先", "提升主游戏进程优先级，并尽量避开被压制的核心。", false],
-                    ["avoidLastCore", "游戏避开最后一核", "让游戏进程不使用最后一个核心，为压制进程留出隔离区。", false],
-                    ["disableEcores", "减少 E 核干扰", app.state.hardware.hybrid ? "在大小核 CPU 上尽量把游戏固定到性能核心。" : "当前 CPU 不是大小核架构，不需要开启。", !app.state.hardware.hybrid]
+                    ["aceSuppress", "ACE 进程压制", "把 ACE 反作弊辅助进程压到末核并降低优先级。", false, ""],
+                    ["weGameSuppress", "WeGame 压制", "把 browser.exe 和 wegame.exe 压到末核，减少后台争抢。", false, ""],
+                    ["gameAvoid", "游戏进程优先", "提升主游戏进程优先级并启用专属核心策略。", false, ""],
+                    ["avoidLastCore", "游戏避开最后一核", "让游戏进程避开末核，为被压制的后台进程留出隔离区。", false, ""],
+                    ["disableEcores", "减少 E 核干扰（大小核专属）", app.state.hardware.hybrid ? "检测到混合架构 CPU，将主游戏进程优先绑定到 P 核性能核心。" : "当前 CPU 未检测到大小核架构，此选项已自动禁用。", !app.state.hardware.hybrid, "full-span"]
                 ]
                 : [
-                    ["steamSuppress", "Steam 后台压制", "降低 Steam 与 WebHelper 后台进程的干扰。", false],
-                    ["gameFullCore", "游戏进程优先", "提升主游戏进程优先级，并尽量避开被压制的核心。", false],
-                    ["avoidLastCore", "游戏避开最后一核", "让游戏进程不使用最后一个核心，为压制进程留出隔离区。", false],
-                    ["disableEcores", "减少 E 核干扰", app.state.hardware.hybrid ? "在大小核 CPU 上尽量把游戏固定到性能核心。" : "当前 CPU 不是大小核架构，不需要开启。", !app.state.hardware.hybrid]
+                    ["steamSuppress", "Steam 后台压制", "降低 Steam 客户端与 WebHelper 浏览器后台干扰。", false, ""],
+                    ["gameFullCore", "游戏进程优先", "提升主游戏进程优先级并启用核心调度。", false, ""],
+                    ["avoidLastCore", "游戏避开最后一核", "让游戏进程避开末核，为被压制的后台进程留出隔离区。", false, ""],
+                    ["disableEcores", "减少 E 核干扰（大小核专属）", app.state.hardware.hybrid ? "检测到混合架构 CPU，将主游戏进程优先绑定到 P 核性能核心。" : "当前 CPU 未检测到大小核架构，此选项已自动禁用。", !app.state.hardware.hybrid, ""]
                 ];
 
             const scanPresets = [10, 15, 20, 30, 45, 60, 90, 120];
             const curInterval = Number(app.state.settings.scanInterval) || 60;
-
             const customTargets = app.state.settings.customTargets || [];
             const customListHtml = customTargets.length
                 ? '<ul class="custom-list">' + customTargets.map(function(target, index) {
@@ -1548,91 +1641,65 @@
                     const priorityLabel = priorityLabels[target.priority] || "空闲";
                     return [
                         '<li class="custom-item">',
-                        '<span class="custom-item-name">', escapeHtml(target.name), "</span>",
-                        '<span class="custom-item-pri">', priorityLabel, "</span>",
-                        '<button class="custom-item-del" type="button" data-custom-remove="', index, '" aria-label="删除">', icon("close", 12), "</button>",
-                        "</li>"
+                        '<span class="custom-item-name">', escapeHtml(target.name), '</span>',
+                        '<span class="custom-item-pri">', priorityLabel, '</span>',
+                        '<button class="custom-item-del" type="button" data-custom-remove="', index, '" aria-label="删除">', icon("close", 12), '</button>',
+                        '</li>'
                     ].join("");
-                }).join("") + "</ul>"
-                : '<p class="custom-empty">还没有自定义进程，添加一个试试（如 chrome.exe）。</p>';
+                }).join("") + '</ul>'
+                : '<p class="custom-empty">还没有自定义进程，可添加直播、语音或浏览器等后台进程（如 chrome.exe）。</p>';
 
             return [
                 '<div class="page">',
-                '<div class="step-three-inner"><div class="step-three-layout">',
-                '<div class="profile-header">',
-                '<div class="brand"><div class="brand-badge">', icon("zap", 22), '</div><div><p class="eyebrow">游戏配置</p><h2 style="margin:8px 0 0;font-size:30px;font-weight:900;">', gameNames[app.state.selectedGame], "</h2></div></div>",
-                '<div class="chip">', isTencentGame(app.state.selectedGame) ? "腾讯路线" : "Steam 路线", "</div>",
-                "</div>",
-                '<div class="main-scroll"><section class="profile-card">',
-                '<h3 class="card-title">', icon("shield", 22), " 游戏专属进程控制</h3>",
-                '<div class="options-grid three">', options.map(function(item) { return optionCard(item[0], item[1], item[2], item[3]); }).join(""), "</div>",
-                "</section>",
-                '<section class="profile-card custom-card">',
-                '<h3 class="card-title">', icon("zap", 18), " 自定义进程压制</h3>",
-                '<p class="card-subtitle">把任意后台进程压到最后一个核心并降低优先级，例如直播软件或通讯工具。</p>',
+                '<div class="section-head">',
+                '<div><p class="section-eyebrow">STEP 03 · GAME &amp; GUARD</p><h2 class="section-title">', current.name, ' — 专属进程守护</h2><p class="section-desc">目标进程：', current.exe, ' · 点击右下角启动守护后立即生效，停止守护时全量还原。</p></div>',
+                '<span class="route-badge ', current.route, '">', current.routeLabel, '</span>',
+                '</div>',
+                '<div class="main-scroll">',
+                '<section class="card">',
+                '<h3 class="card-title"><span class="card-title-left">', icon("shield", 15), ' 游戏专属进程控制</span></h3>',
+                '<div class="toggle-grid">',
+                options.map(function(item) { return toggleCard(item[0], item[1], item[2], item[3], item[4]); }).join(""),
+                '</div></section>',
+                '<div class="step3-bottom-grid">',
+                '<section class="card">',
+                '<h3 class="card-title"><span class="card-title-left">', icon("zap", 15), ' 自定义进程压制</span></h3>',
+                '<p class="card-sub">把指定后台进程压到末核并降低优先级（系统关键进程已受保护禁止添加）。</p>',
                 '<div class="custom-add-row">',
                 '<input type="text" class="custom-input" data-custom-name placeholder="进程名，如 chrome.exe" maxlength="64" />',
-                '<select class="custom-priority" data-custom-priority>',
-                '<option value="0">空闲</option><option value="1">低于正常</option><option value="2">正常</option>',
-                "</select>",
-                '<button class="btn btn-secondary" type="button" data-custom-add>添加</button>',
-                "</div>",
+                '<select class="custom-priority" data-custom-priority><option value="0">空闲</option><option value="1">低于正常</option><option value="2">正常</option></select>',
+                '<button class="btn btn-ghost btn-sm" type="button" data-custom-add>添加</button>',
+                '</div>',
                 customListHtml,
-                "</section>",
-                '<section class="profile-card scan-interval-card">',
-                '<h3 class="card-title">', icon("activity", 18), " 扫描间隔（对齐颗粒度）</h3>",
-                '<p class="card-subtitle">设置守护循环的扫描频率。游戏进程与平台/ACE 进程自动错开 1 秒，避免资源争抢。</p>',
+                '</section>',
+                '<section class="card">',
+                '<h3 class="card-title"><span class="card-title-left">', icon("activity", 15), ' 扫描间隔（错峰调度）</span></h3>',
+                '<p class="card-sub">设置后台守护轮询频率，游戏与平台进程自动错开 1 秒，减少快照争抢。</p>',
                 '<div class="scan-interval-row">',
                 '<div class="interval-presets">',
                 scanPresets.map(function(v) {
-                    var active = v === curInterval ? ' active' : '';
-                    return '<button class="interval-chip' + active + '" data-interval="' + v + '">' + v + 's</button>';
+                    return '<button type="button" class="interval-chip' + (v === curInterval ? ' active' : '') + '" data-interval="' + v + '">' + v + 's</button>';
                 }).join(""),
                 '</div>',
-                '<div class="interval-custom">',
-                '<label>自定义</label>',
-                '<input type="number" class="interval-input" data-interval-input="1" min="5" max="300" value="' + curInterval + '" />',
-                '<span>秒</span>',
+                '<div class="interval-custom"><label>自定义</label><input type="number" class="interval-input" data-interval-input="1" min="5" max="300" value="' + curInterval + '" /><span>秒</span></div>',
                 '</div>',
-                '</div>',
-                '<p class="interval-hint">✨ 游戏每 <strong>' + curInterval + 's</strong> → ACE/平台每 <strong>' + (curInterval + 1) + 's</strong>（错峰 1s，对齐颗粒度）</p>',
-                "</section></div>",
-                '<div class="step-footer">',
-                '<button class="btn btn-secondary" data-step="2">返回游戏列表</button>',
-                '<button class="btn btn-primary cta" data-action="execute">', app.state.running ? "停止守护并恢复设置" : "执行优化并启动守护", "</button>",
-                "</div></div></div></div>"
+                '<p class="interval-hint">游戏每 <strong>' + curInterval + 's</strong> 巡检 → ACE/平台每 <strong>' + (curInterval + 1) + 's</strong> 巡检</p>',
+                '</section>',
+                '</div></div>',
+                '<div class="step-actions">',
+                '<button class="btn btn-ghost" type="button" data-step="2">← 返回选择游戏</button>',
+                '<button class="btn ', app.state.running ? "btn-danger" : "btn-primary", '" type="button" data-action="execute">',
+                app.state.running ? "停止守护并恢复设置" : "执行优化并启动守护",
+                '</button>',
+                '</div></div>'
             ].join("");
         }
 
-        function escapeHtml(value) {
-            return String(value)
-                .replace(/&/g, "&amp;")
-                .replace(/</g, "&lt;")
-                .replace(/>/g, "&gt;")
-                .replace(/"/g, "&quot;")
-                .replace(/'/g, "&#39;");
-        }
-
-        function isValidProcessName(name) {
-            if (!name || name.length > 64) {
-                return false;
-            }
-            if (/[\x00-\x1f\x7f|=\\/:*?"<>]/.test(name)) {
-                return false;
-            }
-            const protectedList = [
-                "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
-                "services.exe", "lsass.exe", "lsaiso.exe", "svchost.exe",
-                "winlogon.exe", "dwm.exe", "fontdrvhost.exe", "audiodg.exe",
-                "spoolsv.exe", "explorer.exe", "sihost.exe", "taskhostw.exe",
-                "ctfmon.exe", "searchindexer.exe", "securityhealthservice.exe",
-                "msmpeng.exe", "nissrv.exe", "wudfhost.exe", "conhost.exe",
-                "lyb_engine2.0.exe"
-            ];
-            return protectedList.indexOf(name.toLowerCase()) === -1;
-        }
-
         function render() {
+            const current = currentGameMeta();
+            document.documentElement.style.setProperty("--accent", current.accent);
+            document.documentElement.style.setProperty("--accent-soft", current.soft);
+            document.documentElement.style.setProperty("--accent-glow", current.glow);
             document.body.classList.toggle("window-maximized", !!app.state.window.maximized);
 
             let pageHtml = "";
@@ -1643,14 +1710,15 @@
             app.root.innerHTML = [
                 '<div class="app-shell">',
                 '<header class="topbar" data-window-drag="1">',
-                '<div class="brand"><div class="brand-badge">', icon("rocket", 22), '</div><div><h1 class="brand-title">LYB Engine <span>2.0</span></h1><p class="brand-subtitle">', app.isNative ? "无边框自适应 WebView2 界面" : "浏览器预览模式", "</p></div></div>",
-                '<div class="topbar-right" data-no-drag="1"><div class="pill">', app.state.running ? "守护运行中" : "界面已就绪", "</div>", renderWindowControls(), "</div>",
-                "</header>",
-                '<main class="content">', pageHtml, "</main>",
-                '<footer class="footer">',
-                '<div class="footer-left"><span>', icon("lock", 12), " ", escapeHtml(app.state.statusText), "</span></div>",
-                '<div class="footer-right"><span>', icon("cpu", 12), " ", escapeHtml(app.state.hardware.memoryLabel), "</span><span>", icon("monitor", 12), " ", gameNames[app.state.selectedGame], "</span><span>", icon("activity", 12), " ", formatScaleLabel(), "</span></div>",
-                "</footer></div>"
+                '<div class="brand"><div class="brand-badge">', icon("zap", 20), '</div><div><h1 class="brand-title">LYB Engine <span>2.0</span></h1><p class="brand-sub">', app.isNative ? "无边框自适应 WebView2 界面" : "浏览器预览模式", '</p></div></div>',
+                renderStepper(),
+                '<div class="topbar-right" data-no-drag="1"><div class="status-chip', app.state.running ? " running" : "", '"><span class="dot"></span>', app.state.running ? "守护运行中" : "界面已就绪", '</div>', renderWindowControls(), '</div>',
+                '</header>',
+                '<main class="content">', pageHtml, '</main>',
+                '<footer class="statusbar">',
+                '<div class="statusbar-left"><span class="statusbar-item">', icon("lock", 12), ' ', escapeHtml(app.state.statusText), '</span></div>',
+                '<div class="statusbar-right"><span class="statusbar-item">', icon("cpu", 12), ' ', escapeHtml(app.state.hardware.memoryLabel), '</span><span class="statusbar-item">', icon("monitor", 12), ' ', current.name, '</span><span class="statusbar-item">', icon("activity", 12), ' ', formatScaleLabel(), '</span></div>',
+                '</footer></div>'
             ].join("");
         }
 
@@ -1660,32 +1728,27 @@
                 sendWindowCommand(windowTarget.getAttribute("data-window"));
                 return;
             }
-
             const presetTarget = event.target.closest("[data-preset]");
             if (presetTarget) {
                 applyPreset(presetTarget.getAttribute("data-preset"));
                 return;
             }
-
             const stepTarget = event.target.closest("[data-step]");
             if (stepTarget) {
                 app.step = Number(stepTarget.getAttribute("data-step"));
                 render();
                 return;
             }
-
             const gameTarget = event.target.closest("[data-game]");
             if (gameTarget) {
                 selectGame(gameTarget.getAttribute("data-game"));
                 return;
             }
-
             const actionTarget = event.target.closest("[data-action]");
             if (actionTarget && actionTarget.getAttribute("data-action") === "execute") {
                 toggleExecution();
                 return;
             }
-
             const customAddTarget = event.target.closest("[data-custom-add]");
             if (customAddTarget) {
                 const nameInput = app.root.querySelector("[data-custom-name]");
@@ -1701,15 +1764,11 @@
                 }
                 const priority = parseInt(prioritySelect.value, 10) || 0;
                 const targets = app.state.settings.customTargets || (app.state.settings.customTargets = []);
-                const existing = targets.find(function(t) {
-                    return t.name.toLowerCase() === name.toLowerCase();
-                });
+                const existing = targets.find(function(t) { return t.name.toLowerCase() === name.toLowerCase(); });
                 if (existing) {
                     existing.priority = priority;
                 } else {
-                    if (targets.length >= 32) {
-                        return;
-                    }
+                    if (targets.length >= 32) return;
                     targets.push({ name: name, priority: priority });
                 }
                 app.profile = "custom";
@@ -1718,7 +1777,6 @@
                 render();
                 return;
             }
-
             const customRemoveTarget = event.target.closest("[data-custom-remove]");
             if (customRemoveTarget) {
                 const index = parseInt(customRemoveTarget.getAttribute("data-custom-remove"), 10);
@@ -1732,11 +1790,9 @@
                 }
                 return;
             }
-
             const intervalChip = event.target.closest("[data-interval]");
             if (intervalChip) {
                 updateNumericSetting("scanInterval", intervalChip.getAttribute("data-interval"));
-                return;
             }
         });
 
@@ -1746,27 +1802,21 @@
                 updateNumericSetting("scanInterval", intervalInput.value);
                 return;
             }
-
             const settingInput = event.target.closest("[data-setting]");
-            if (!settingInput) {
-                return;
-            }
+            if (!settingInput) return;
             updateSetting(settingInput.getAttribute("data-setting"), settingInput.checked);
         });
 
         app.root.addEventListener("input", function(event) {
             const intervalInput = event.target.closest("[data-interval-input]");
             if (intervalInput) {
-                // 实时预览数值，不发送消息
                 const raw = parseInt(intervalInput.value, 10);
                 if (!isNaN(raw) && raw >= 5 && raw <= 300) {
                     app.state.settings.scanInterval = raw;
-                    // 只更新提示文本，不触发完整 render 以避免输入框失焦
                     const hint = document.querySelector(".interval-hint");
                     if (hint) {
-                        hint.innerHTML = '✨ 游戏每 <strong>' + raw + 's</strong> → ACE/平台每 <strong>' + (raw + 1) + 's</strong>（错峰 1s，对齐颗粒度）';
+                        hint.innerHTML = '游戏每 <strong>' + raw + 's</strong> 巡检 → ACE/平台每 <strong>' + (raw + 1) + 's</strong> 巡检';
                     }
-                    // 高亮匹配的预设
                     document.querySelectorAll(".interval-chip").forEach(function(el) {
                         el.classList.toggle("active", parseInt(el.getAttribute("data-interval"), 10) === raw);
                     });
@@ -1775,19 +1825,10 @@
         });
 
         app.root.addEventListener("mousedown", function(event) {
-            if (!app.isNative) {
-                return;
-            }
-
+            if (!app.isNative) return;
             const dragTarget = event.target.closest("[data-window-drag]");
-            if (!dragTarget) {
-                return;
-            }
-
-            if (event.target.closest("button, input, label, [data-no-drag]")) {
-                return;
-            }
-
+            if (!dragTarget) return;
+            if (event.target.closest("button, input, select, label, [data-no-drag]")) return;
             sendWindowCommand("drag");
         });
 
