@@ -5,6 +5,7 @@
 #include <wrl.h>
 #include <mmsystem.h>
 #include <shellapi.h>
+#include <shlobj.h>
 
 #include "packages/webview2/build/native/include/WebView2.h"
 
@@ -73,16 +74,28 @@ struct AppSettings {
     vector<CustomTarget> customTargets;
 } g_Settings;
 
-mutex g_CustomTargetsMutex;
+mutex g_SettingsMutex;
+mutex g_HardwareMutex;
 
 struct EnvBackup {
     DWORD vbsState = 1;
+    bool vbsExisted = false;
     DWORD hwSchMode = 1;
+    bool hwSchExisted = false;
     DWORD vsyncStateNvidia[5] = {1, 1, 1, 1, 1};
+    bool vsyncExistedNvidia[5] = {false, false, false, false, false};
     DWORD gameDvrEnabled = 1;
+    bool gameDvrExisted = false;
     DWORD appCaptureEnabled = 1;
+    bool appCaptureExisted = false;
     DWORD gameModeEnabled = 1;
+    bool gameModeExisted = false;
     DWORD qosNonBestEffort = 0xFFFFFFFF;
+    bool qosExisted = false;
+    bool hasPowerScheme = false;
+    wstring powerSchemeGuid;
+    bool hpetWasEnabled = false;
+    wstring hpetPreviousValue;
     BOOL animClientArea = TRUE;
     BOOL animMenu = TRUE;
     BOOL animCombo = TRUE;
@@ -94,6 +107,8 @@ struct EnvBackup {
 struct ProcessBackupInfo {
     DWORD_PTR affinityMask;
     DWORD priorityClass;
+    FILETIME creationTime{};
+    bool hasCreationTime = false;
 };
 
 atomic<bool> g_IsRunning(false);
@@ -104,12 +119,14 @@ mutex g_ProcessBackupMutex;
 HWND g_MainWindow = nullptr;
 HANDLE g_HeartbeatStopEvent = nullptr;
 thread g_HeartbeatThread;
+thread g_HardwareThread;
 
 ComPtr<ICoreWebView2Controller> g_WebViewController;
 ComPtr<ICoreWebView2> g_WebView;
 ComPtr<ICoreWebView2_12> g_WebView12;
 bool g_PageReady = false;
 bool g_WindowMaximized = false;
+bool g_AllowInlineErrorNav = false;
 atomic<bool> g_WebViewSuspended{false};
 atomic<bool> g_WebViewSuspendPending{false};
 atomic<bool> g_WebViewResumeRequested{false};
@@ -121,7 +138,7 @@ wstring g_GpuNameW = L"检测中...";
 wstring g_StatusMessage = L"等待确认...";
 wstring g_HtmlFolder;
 int g_MemSpeed = 0;
-int g_SelectedGame = 0;
+atomic<int> g_SelectedGame{0};
 bool g_HasHybridCpu = false;
 DWORD_PTR g_PCoreAffinityMask = 0;
 
@@ -137,6 +154,10 @@ void RestoreEnvironment();
 void StartOptimizationGuard();
 void StopOptimizationGuard();
 bool SetRegDWORD(HKEY rootKey, LPCWSTR subKey, LPCWSTR valueName, DWORD data);
+bool TryReadRegDWORD(HKEY rootKey, LPCWSTR subKey, LPCWSTR valueName, DWORD& outValue);
+bool DeleteRegValue(HKEY rootKey, LPCWSTR subKey, LPCWSTR valueName);
+bool RunSystemTool(const wchar_t* relativeSubPath, const wchar_t* commandLineArgs, DWORD timeoutMs);
+bool RunSystemToolCapture(const wchar_t* relativeSubPath, const wchar_t* commandLineArgs, DWORD timeoutMs, string& output);
 
 string TrimCopy(const string& value) {
     const size_t start = value.find_first_not_of(" \t\r\n");
@@ -182,6 +203,132 @@ wstring GetModuleDirectory() {
     return slash == wstring::npos ? L"." : path.substr(0, slash);
 }
 
+wstring GetModuleFileNameOnly() {
+    wchar_t buffer[MAX_PATH] = {0};
+    GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+    wstring path(buffer);
+    const size_t slash = path.find_last_of(L"\\/");
+    return slash == wstring::npos ? path : path.substr(slash + 1);
+}
+
+wstring GetAppDataDirectory() {
+    wchar_t localAppData[MAX_PATH] = {0};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localAppData)) &&
+        localAppData[0] != L'\0') {
+        wstring dir = wstring(localAppData) + L"\\LYB_Engine";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        const DWORD attrs = GetFileAttributesW(dir.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return dir;
+        }
+    }
+    return GetModuleDirectory();
+}
+
+string WideToUtf8(const wstring& content) {
+    if (content.empty()) {
+        return "";
+    }
+    const int utf8Length = WideCharToMultiByte(
+        CP_UTF8, 0, content.data(), static_cast<int>(content.size()), nullptr, 0, nullptr, nullptr);
+    if (utf8Length <= 0) {
+        return "";
+    }
+    string utf8(static_cast<size_t>(utf8Length), '\0');
+    WideCharToMultiByte(
+        CP_UTF8, 0, content.data(), static_cast<int>(content.size()), utf8.data(), utf8Length, nullptr, nullptr);
+    return utf8;
+}
+
+wstring Utf8ToWide(const string& utf8) {
+    if (utf8.empty()) {
+        return L"";
+    }
+    const int wideLength = MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (wideLength <= 0) {
+        return L"";
+    }
+    wstring content(static_cast<size_t>(wideLength), L'\0');
+    MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), content.data(), wideLength);
+    return content;
+}
+
+bool WriteFileAtomicW(const wstring& path, const string& data) {
+    if (path.empty()) {
+        return false;
+    }
+    const wstring tempPath = path + L".tmp";
+    HANDLE file = CreateFileW(
+        tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    DWORD totalWritten = 0;
+    const DWORD totalSize = static_cast<DWORD>(data.size());
+    bool writeOk = true;
+    while (totalWritten < totalSize) {
+        DWORD chunkWritten = 0;
+        if (!WriteFile(file, data.data() + totalWritten, totalSize - totalWritten, &chunkWritten, nullptr) ||
+            chunkWritten == 0) {
+            writeOk = false;
+            break;
+        }
+        totalWritten += chunkWritten;
+    }
+    if (writeOk) {
+        FlushFileBuffers(file);
+    }
+    CloseHandle(file);
+
+    if (!writeOk) {
+        DeleteFileW(tempPath.c_str());
+        return false;
+    }
+    if (!MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tempPath.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool IsValidCustomProcessName(const wstring& rawName) {
+    const wstring name = TrimCopyW(rawName);
+    if (name.empty() || name.size() > 64) {
+        return false;
+    }
+    for (const wchar_t ch : name) {
+        if (ch < 0x20 || ch == 0x7F ||
+            ch == L'|' || ch == L'=' || ch == L'/' || ch == L'\\' ||
+            ch == L':' || ch == L'*' || ch == L'?' || ch == L'"' ||
+            ch == L'<' || ch == L'>') {
+            return false;
+        }
+    }
+    static const wchar_t* const kProtectedProcesses[] = {
+        L"system", L"registry", L"smss.exe", L"csrss.exe", L"wininit.exe",
+        L"services.exe", L"lsass.exe", L"lsaiso.exe", L"svchost.exe",
+        L"winlogon.exe", L"dwm.exe", L"fontdrvhost.exe", L"audiodg.exe",
+        L"spoolsv.exe", L"explorer.exe", L"sihost.exe", L"taskhostw.exe",
+        L"ctfmon.exe", L"searchindexer.exe", L"securityhealthservice.exe",
+        L"msmpeng.exe", L"nissrv.exe", L"wudfhost.exe", L"conhost.exe",
+        L"lyb_engine2.0.exe"
+    };
+    for (const wchar_t* protectedName : kProtectedProcesses) {
+        if (_wcsicmp(name.c_str(), protectedName) == 0) {
+            return false;
+        }
+    }
+    const wstring selfName = GetModuleFileNameOnly();
+    if (!selfName.empty() && _wcsicmp(name.c_str(), selfName.c_str()) == 0) {
+        return false;
+    }
+    return true;
+}
+
+void RestoreEnvironmentForSettings(const AppSettings& settingsSnapshot, bool forceNvVsyncRestore = false);
+
 // ── 配置持久化 ──
 // 配置文件为 UTF-8 文本，逐行 "key=value"。key 采用扁平化命名：
 //   global.xxx          → 全局系统优化开关
@@ -196,19 +343,26 @@ void SaveSettingsToFile() {
         return;
     }
 
+    AppSettings snapshot;
+    {
+        lock_guard<mutex> lock(g_SettingsMutex);
+        snapshot = g_Settings;
+    }
+    const int selectedGame = g_SelectedGame.load();
+
     wstringstream stream;
-    stream << L"global.sysPower=" << (g_Settings.sysPower ? L"1" : L"0") << L"\n";
-    stream << L"global.sysVbs=" << (g_Settings.sysVbs ? L"1" : L"0") << L"\n";
-    stream << L"global.sysVsync=" << (g_Settings.sysVsync ? L"1" : L"0") << L"\n";
-    stream << L"global.edgeSuppress=" << (g_Settings.edgeSuppress ? L"1" : L"0") << L"\n";
-    stream << L"global.disableHpet=" << (g_Settings.disableHpet ? L"1" : L"0") << L"\n";
-    stream << L"global.gameDvr=" << (g_Settings.gameDvr ? L"1" : L"0") << L"\n";
-    stream << L"global.gameMode=" << (g_Settings.gameMode ? L"1" : L"0") << L"\n";
-    stream << L"global.qosLimit=" << (g_Settings.qosLimit ? L"1" : L"0") << L"\n";
-    stream << L"global.timerRes=" << (g_Settings.timerRes ? L"1" : L"0") << L"\n";
-    stream << L"global.systemAnim=" << (g_Settings.systemAnim ? L"1" : L"0") << L"\n";
+    stream << L"global.sysPower=" << (snapshot.sysPower ? L"1" : L"0") << L"\n";
+    stream << L"global.sysVbs=" << (snapshot.sysVbs ? L"1" : L"0") << L"\n";
+    stream << L"global.sysVsync=" << (snapshot.sysVsync ? L"1" : L"0") << L"\n";
+    stream << L"global.edgeSuppress=" << (snapshot.edgeSuppress ? L"1" : L"0") << L"\n";
+    stream << L"global.disableHpet=" << (snapshot.disableHpet ? L"1" : L"0") << L"\n";
+    stream << L"global.gameDvr=" << (snapshot.gameDvr ? L"1" : L"0") << L"\n";
+    stream << L"global.gameMode=" << (snapshot.gameMode ? L"1" : L"0") << L"\n";
+    stream << L"global.qosLimit=" << (snapshot.qosLimit ? L"1" : L"0") << L"\n";
+    stream << L"global.timerRes=" << (snapshot.timerRes ? L"1" : L"0") << L"\n";
+    stream << L"global.systemAnim=" << (snapshot.systemAnim ? L"1" : L"0") << L"\n";
     for (int i = 0; i < 4; ++i) {
-        const GameProfile& profile = g_Settings.profiles[i];
+        const GameProfile& profile = snapshot.profiles[i];
         stream << L"profile" << i << L".aceSuppress=" << (profile.aceSuppress ? L"1" : L"0") << L"\n";
         stream << L"profile" << i << L".weGameSuppress=" << (profile.weGameSuppress ? L"1" : L"0") << L"\n";
         stream << L"profile" << i << L".gameAvoid=" << (profile.gameAvoid ? L"1" : L"0") << L"\n";
@@ -219,32 +373,19 @@ void SaveSettingsToFile() {
         stream << L"profile" << i << L".scanInterval=" << profile.scanInterval << L"\n";
     }
     stream << L"window.maximized=" << (g_WindowMaximized ? L"1" : L"0") << L"\n";
-    stream << L"window.lastGame=" << g_SelectedGame << L"\n";
+    stream << L"window.lastGame=" << selectedGame << L"\n";
 
-    lock_guard<mutex> lock(g_CustomTargetsMutex);
-    stream << L"custom.count=" << g_Settings.customTargets.size() << L"\n";
-    for (size_t i = 0; i < g_Settings.customTargets.size(); ++i) {
-        stream << L"custom." << i << L".name=" << g_Settings.customTargets[i].name << L"\n";
-        stream << L"custom." << i << L".priority=" << g_Settings.customTargets[i].priority << L"\n";
+    stream << L"custom.count=" << snapshot.customTargets.size() << L"\n";
+    for (size_t i = 0; i < snapshot.customTargets.size(); ++i) {
+        stream << L"custom." << i << L".name=" << snapshot.customTargets[i].name << L"\n";
+        stream << L"custom." << i << L".priority=" << snapshot.customTargets[i].priority << L"\n";
     }
     stream << L"\n";
 
-    const wstring content = stream.str();
-    // 转为 UTF-8 写入（进程名等可能含非 ASCII 字符）
-    const int utf8Length = WideCharToMultiByte(CP_UTF8, 0, content.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    if (utf8Length <= 0) {
-        return;
+    const string utf8 = WideToUtf8(stream.str());
+    if (!utf8.empty()) {
+        WriteFileAtomicW(g_ConfigPath, utf8);
     }
-    string utf8(utf8Length - 1, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, content.c_str(), -1, utf8.data(), utf8Length, nullptr, nullptr);
-
-    HANDLE file = CreateFileW(g_ConfigPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return;
-    }
-    DWORD written = 0;
-    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    CloseHandle(file);
 }
 
 void LoadSettingsFromFile() {
@@ -276,12 +417,10 @@ void LoadSettingsFromFile() {
         utf8.erase(0, 3);
     }
 
-    const int wideLength = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-    if (wideLength <= 0) {
+    const wstring content = Utf8ToWide(utf8);
+    if (content.empty()) {
         return;
     }
-    wstring content(wideLength - 1, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, content.data(), wideLength);
 
     unordered_map<wstring, wstring> entries;
     wstringstream stream(content);
@@ -313,78 +452,92 @@ void LoadSettingsFromFile() {
         return _wtoi(it->second.c_str());
     };
 
-    g_Settings.sysPower = readBool(L"global.sysPower", g_Settings.sysPower);
-    g_Settings.sysVbs = readBool(L"global.sysVbs", g_Settings.sysVbs);
-    g_Settings.sysVsync = readBool(L"global.sysVsync", g_Settings.sysVsync);
-    g_Settings.edgeSuppress = readBool(L"global.edgeSuppress", g_Settings.edgeSuppress);
-    g_Settings.disableHpet = readBool(L"global.disableHpet", g_Settings.disableHpet);
-    g_Settings.gameDvr = readBool(L"global.gameDvr", g_Settings.gameDvr);
-    g_Settings.gameMode = readBool(L"global.gameMode", g_Settings.gameMode);
-    g_Settings.qosLimit = readBool(L"global.qosLimit", g_Settings.qosLimit);
-    g_Settings.timerRes = readBool(L"global.timerRes", g_Settings.timerRes);
-    g_Settings.systemAnim = readBool(L"global.systemAnim", g_Settings.systemAnim);
+    {
+        lock_guard<mutex> lock(g_SettingsMutex);
+        g_Settings.sysPower = readBool(L"global.sysPower", g_Settings.sysPower);
+        g_Settings.sysVbs = readBool(L"global.sysVbs", g_Settings.sysVbs);
+        g_Settings.sysVsync = readBool(L"global.sysVsync", g_Settings.sysVsync);
+        g_Settings.edgeSuppress = readBool(L"global.edgeSuppress", g_Settings.edgeSuppress);
+        g_Settings.disableHpet = readBool(L"global.disableHpet", g_Settings.disableHpet);
+        g_Settings.gameDvr = readBool(L"global.gameDvr", g_Settings.gameDvr);
+        g_Settings.gameMode = readBool(L"global.gameMode", g_Settings.gameMode);
+        g_Settings.qosLimit = readBool(L"global.qosLimit", g_Settings.qosLimit);
+        g_Settings.timerRes = readBool(L"global.timerRes", g_Settings.timerRes);
+        g_Settings.systemAnim = readBool(L"global.systemAnim", g_Settings.systemAnim);
 
-    for (int i = 0; i < 4; ++i) {
-        GameProfile& profile = g_Settings.profiles[i];
-        wchar_t key[64] = {};
-        swprintf_s(key, L"profile%d.aceSuppress", i);
-        profile.aceSuppress = readBool(key, profile.aceSuppress);
-        swprintf_s(key, L"profile%d.weGameSuppress", i);
-        profile.weGameSuppress = readBool(key, profile.weGameSuppress);
-        swprintf_s(key, L"profile%d.gameAvoid", i);
-        profile.gameAvoid = readBool(key, profile.gameAvoid);
-        swprintf_s(key, L"profile%d.steamSuppress", i);
-        profile.steamSuppress = readBool(key, profile.steamSuppress);
-        swprintf_s(key, L"profile%d.gameFullCore", i);
-        profile.gameFullCore = readBool(key, profile.gameFullCore);
-        swprintf_s(key, L"profile%d.disableEcores", i);
-        profile.disableEcores = readBool(key, profile.disableEcores);
-        swprintf_s(key, L"profile%d.avoidLastCore", i);
-        profile.avoidLastCore = readBool(key, profile.avoidLastCore);
-        swprintf_s(key, L"profile%d.scanInterval", i);
-        profile.scanInterval = max(5, min(300, readInt(key, profile.scanInterval)));
-    }
-
-    const int savedGame = readInt(L"window.lastGame", g_SelectedGame);
-    if (savedGame >= 0 && savedGame < 4) {
-        g_SelectedGame = savedGame;
-    }
-
-    lock_guard<mutex> lock(g_CustomTargetsMutex);
-    const int customCount = max(0, min(32, readInt(L"custom.count", 0)));
-    g_Settings.customTargets.clear();
-    for (int i = 0; i < customCount; ++i) {
-        wchar_t key[64] = {};
-        swprintf_s(key, L"custom.%d.name", i);
-        const auto nameIt = entries.find(key);
-        if (nameIt == entries.end() || nameIt->second.empty()) {
-            continue;
+        for (int i = 0; i < 4; ++i) {
+            GameProfile& profile = g_Settings.profiles[i];
+            wchar_t key[64] = {};
+            swprintf_s(key, L"profile%d.aceSuppress", i);
+            profile.aceSuppress = readBool(key, profile.aceSuppress);
+            swprintf_s(key, L"profile%d.weGameSuppress", i);
+            profile.weGameSuppress = readBool(key, profile.weGameSuppress);
+            swprintf_s(key, L"profile%d.gameAvoid", i);
+            profile.gameAvoid = readBool(key, profile.gameAvoid);
+            swprintf_s(key, L"profile%d.steamSuppress", i);
+            profile.steamSuppress = readBool(key, profile.steamSuppress);
+            swprintf_s(key, L"profile%d.gameFullCore", i);
+            profile.gameFullCore = readBool(key, profile.gameFullCore);
+            swprintf_s(key, L"profile%d.disableEcores", i);
+            profile.disableEcores = readBool(key, profile.disableEcores);
+            swprintf_s(key, L"profile%d.avoidLastCore", i);
+            profile.avoidLastCore = readBool(key, profile.avoidLastCore);
+            swprintf_s(key, L"profile%d.scanInterval", i);
+            profile.scanInterval = max(5, min(300, readInt(key, profile.scanInterval)));
         }
-        swprintf_s(key, L"custom.%d.priority", i);
-        CustomTarget target;
-        target.name = nameIt->second;
-        target.priority = max(0, min(2, readInt(key, 0)));
-        g_Settings.customTargets.push_back(target);
+
+        const int customCount = max(0, min(32, readInt(L"custom.count", 0)));
+        g_Settings.customTargets.clear();
+        for (int i = 0; i < customCount; ++i) {
+            wchar_t key[64] = {};
+            swprintf_s(key, L"custom.%d.name", i);
+            const auto nameIt = entries.find(key);
+            if (nameIt == entries.end() || !IsValidCustomProcessName(nameIt->second)) {
+                continue;
+            }
+            swprintf_s(key, L"custom.%d.priority", i);
+            CustomTarget target;
+            target.name = TrimCopyW(nameIt->second);
+            target.priority = max(0, min(2, readInt(key, 0)));
+            g_Settings.customTargets.push_back(target);
+        }
+    }
+
+    g_WindowMaximized = readBool(L"window.maximized", g_WindowMaximized);
+    const int savedGame = readInt(L"window.lastGame", g_SelectedGame.load());
+    if (savedGame >= 0 && savedGame < 4) {
+        g_SelectedGame.store(savedGame);
     }
 }
 
 // ── 环境备份持久化：崩溃/强杀后自动恢复系统设置 ──
 // 守护启动时把备份写入磁盘文件；正常停止时删除。下次启动若发现备份文件
 // 仍然存在，说明上次进程未正常退出（崩溃/被强杀），此时加载备份并恢复环境。
-void SaveEnvironmentBackupToFile() {
+void SaveEnvironmentBackupToFile(const AppSettings& settingsSnapshot) {
     if (g_BackupPath.empty()) {
         return;
     }
     wstringstream stream;
     stream << L"vbsState=" << g_Backup.vbsState << L"\n";
+    stream << L"vbsExisted=" << (g_Backup.vbsExisted ? 1 : 0) << L"\n";
     stream << L"hwSchMode=" << g_Backup.hwSchMode << L"\n";
+    stream << L"hwSchExisted=" << (g_Backup.hwSchExisted ? 1 : 0) << L"\n";
     for (int i = 0; i < 5; ++i) {
         stream << L"vsync" << i << L"=" << g_Backup.vsyncStateNvidia[i] << L"\n";
+        stream << L"vsyncExisted" << i << L"=" << (g_Backup.vsyncExistedNvidia[i] ? 1 : 0) << L"\n";
     }
     stream << L"gameDvrEnabled=" << g_Backup.gameDvrEnabled << L"\n";
+    stream << L"gameDvrExisted=" << (g_Backup.gameDvrExisted ? 1 : 0) << L"\n";
     stream << L"appCaptureEnabled=" << g_Backup.appCaptureEnabled << L"\n";
+    stream << L"appCaptureExisted=" << (g_Backup.appCaptureExisted ? 1 : 0) << L"\n";
     stream << L"gameModeEnabled=" << g_Backup.gameModeEnabled << L"\n";
+    stream << L"gameModeExisted=" << (g_Backup.gameModeExisted ? 1 : 0) << L"\n";
     stream << L"qosNonBestEffort=" << g_Backup.qosNonBestEffort << L"\n";
+    stream << L"qosExisted=" << (g_Backup.qosExisted ? 1 : 0) << L"\n";
+    stream << L"hasPowerScheme=" << (g_Backup.hasPowerScheme ? 1 : 0) << L"\n";
+    stream << L"powerSchemeGuid=" << g_Backup.powerSchemeGuid << L"\n";
+    stream << L"hpetWasEnabled=" << (g_Backup.hpetWasEnabled ? 1 : 0) << L"\n";
+    stream << L"hpetPreviousValue=" << g_Backup.hpetPreviousValue << L"\n";
     stream << L"animClientArea=" << (g_Backup.animClientArea ? 1 : 0) << L"\n";
     stream << L"animMenu=" << (g_Backup.animMenu ? 1 : 0) << L"\n";
     stream << L"animCombo=" << (g_Backup.animCombo ? 1 : 0) << L"\n";
@@ -392,30 +545,20 @@ void SaveEnvironmentBackupToFile() {
     stream << L"animTooltip=" << (g_Backup.animTooltip ? 1 : 0) << L"\n";
     stream << L"animTooltipFade=" << (g_Backup.animTooltipFade ? 1 : 0) << L"\n";
     // 记录启用了哪些优化，恢复时按需还原
-    stream << L"applied.sysPower=" << (g_Settings.sysPower ? 1 : 0) << L"\n";
-    stream << L"applied.sysVbs=" << (g_Settings.sysVbs ? 1 : 0) << L"\n";
-    stream << L"applied.sysVsync=" << (g_Settings.sysVsync ? 1 : 0) << L"\n";
-    stream << L"applied.gameDvr=" << (g_Settings.gameDvr ? 1 : 0) << L"\n";
-    stream << L"applied.gameMode=" << (g_Settings.gameMode ? 1 : 0) << L"\n";
-    stream << L"applied.qosLimit=" << (g_Settings.qosLimit ? 1 : 0) << L"\n";
-    stream << L"applied.timerRes=" << (g_Settings.timerRes ? 1 : 0) << L"\n";
-    stream << L"applied.systemAnim=" << (g_Settings.systemAnim ? 1 : 0) << L"\n";
+    stream << L"applied.sysPower=" << (settingsSnapshot.sysPower ? 1 : 0) << L"\n";
+    stream << L"applied.sysVbs=" << (settingsSnapshot.sysVbs ? 1 : 0) << L"\n";
+    stream << L"applied.sysVsync=" << (settingsSnapshot.sysVsync ? 1 : 0) << L"\n";
+    stream << L"applied.disableHpet=" << (settingsSnapshot.disableHpet ? 1 : 0) << L"\n";
+    stream << L"applied.gameDvr=" << (settingsSnapshot.gameDvr ? 1 : 0) << L"\n";
+    stream << L"applied.gameMode=" << (settingsSnapshot.gameMode ? 1 : 0) << L"\n";
+    stream << L"applied.qosLimit=" << (settingsSnapshot.qosLimit ? 1 : 0) << L"\n";
+    stream << L"applied.timerRes=" << (settingsSnapshot.timerRes ? 1 : 0) << L"\n";
+    stream << L"applied.systemAnim=" << (settingsSnapshot.systemAnim ? 1 : 0) << L"\n";
 
-    const wstring content = stream.str();
-    const int utf8Length = WideCharToMultiByte(CP_UTF8, 0, content.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    if (utf8Length <= 0) {
-        return;
+    const string utf8 = WideToUtf8(stream.str());
+    if (!utf8.empty()) {
+        WriteFileAtomicW(g_BackupPath, utf8);
     }
-    string utf8(utf8Length - 1, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, content.c_str(), -1, utf8.data(), utf8Length, nullptr, nullptr);
-
-    HANDLE file = CreateFileW(g_BackupPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return;
-    }
-    DWORD written = 0;
-    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    CloseHandle(file);
 }
 
 // 检查是否有上次未清理的环境备份：有则恢复并删除，返回是否发生了恢复
@@ -447,13 +590,11 @@ bool RecoverEnvironmentFromCrash() {
         static_cast<unsigned char>(utf8[1]) == 0xBB && static_cast<unsigned char>(utf8[2]) == 0xBF) {
         utf8.erase(0, 3);
     }
-    const int wideLength = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-    if (wideLength <= 0) {
+    const wstring content = Utf8ToWide(utf8);
+    if (content.empty()) {
         DeleteFileW(g_BackupPath.c_str());
         return false;
     }
-    wstring content(wideLength - 1, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, content.data(), wideLength);
 
     unordered_map<wstring, wstring> entries;
     wstringstream stream(content);
@@ -469,28 +610,45 @@ bool RecoverEnvironmentFromCrash() {
         const auto it = entries.find(key);
         return it == entries.end() ? fallback : _wtoi(it->second.c_str());
     };
+    auto readStr = [&entries](const wchar_t* key) -> wstring {
+        const auto it = entries.find(key);
+        return it == entries.end() ? L"" : it->second;
+    };
 
-    // 先按备份还原 g_Backup，再按 applied.* 还原系统设置
-    const bool wasPower = readInt(L"applied.sysPower", 0) == 1;
-    const bool wasVbs = readInt(L"applied.sysVbs", 0) == 1;
-    const bool wasVsync = readInt(L"applied.sysVsync", 0) == 1;
-    const bool wasDvr = readInt(L"applied.gameDvr", 0) == 1;
-    const bool wasMode = readInt(L"applied.gameMode", 0) == 1;
-    const bool wasQos = readInt(L"applied.qosLimit", 0) == 1;
-    const bool wasTimer = readInt(L"applied.timerRes", 0) == 1;
-    const bool wasAnim = readInt(L"applied.systemAnim", 0) == 1;
+    AppSettings recoverySettings;
+    recoverySettings.sysPower = readInt(L"applied.sysPower", 0) == 1;
+    recoverySettings.sysVbs = readInt(L"applied.sysVbs", 0) == 1;
+    recoverySettings.sysVsync = readInt(L"applied.sysVsync", 0) == 1;
+    recoverySettings.disableHpet = readInt(L"applied.disableHpet", 0) == 1;
+    recoverySettings.gameDvr = readInt(L"applied.gameDvr", 0) == 1;
+    recoverySettings.gameMode = readInt(L"applied.gameMode", 0) == 1;
+    recoverySettings.qosLimit = readInt(L"applied.qosLimit", 0) == 1;
+    recoverySettings.timerRes = readInt(L"applied.timerRes", 0) == 1;
+    recoverySettings.systemAnim = readInt(L"applied.systemAnim", 0) == 1;
 
     g_Backup.vbsState = static_cast<DWORD>(readInt(L"vbsState", 1));
+    g_Backup.vbsExisted = readInt(L"vbsExisted", 0) == 1;
     g_Backup.hwSchMode = static_cast<DWORD>(readInt(L"hwSchMode", 1));
+    g_Backup.hwSchExisted = readInt(L"hwSchExisted", 0) == 1;
     for (int i = 0; i < 5; ++i) {
         wchar_t key[32] = {};
         swprintf_s(key, L"vsync%d", i);
         g_Backup.vsyncStateNvidia[i] = static_cast<DWORD>(readInt(key, 1));
+        swprintf_s(key, L"vsyncExisted%d", i);
+        g_Backup.vsyncExistedNvidia[i] = readInt(key, 0) == 1;
     }
     g_Backup.gameDvrEnabled = static_cast<DWORD>(readInt(L"gameDvrEnabled", 1));
+    g_Backup.gameDvrExisted = readInt(L"gameDvrExisted", 0) == 1;
     g_Backup.appCaptureEnabled = static_cast<DWORD>(readInt(L"appCaptureEnabled", 1));
+    g_Backup.appCaptureExisted = readInt(L"appCaptureExisted", 0) == 1;
     g_Backup.gameModeEnabled = static_cast<DWORD>(readInt(L"gameModeEnabled", 1));
+    g_Backup.gameModeExisted = readInt(L"gameModeExisted", 0) == 1;
     g_Backup.qosNonBestEffort = static_cast<DWORD>(readInt(L"qosNonBestEffort", 0xFFFFFFFF));
+    g_Backup.qosExisted = readInt(L"qosExisted", 0) == 1;
+    g_Backup.hasPowerScheme = readInt(L"hasPowerScheme", 0) == 1;
+    g_Backup.powerSchemeGuid = readStr(L"powerSchemeGuid");
+    g_Backup.hpetWasEnabled = readInt(L"hpetWasEnabled", 0) == 1;
+    g_Backup.hpetPreviousValue = readStr(L"hpetPreviousValue");
     g_Backup.animClientArea = readInt(L"animClientArea", 1) == 1;
     g_Backup.animMenu = readInt(L"animMenu", 1) == 1;
     g_Backup.animCombo = readInt(L"animCombo", 1) == 1;
@@ -498,44 +656,7 @@ bool RecoverEnvironmentFromCrash() {
     g_Backup.animTooltip = readInt(L"animTooltip", 1) == 1;
     g_Backup.animTooltipFade = readInt(L"animTooltipFade", 1) == 1;
 
-    // 临时启用对应开关，让 RestoreEnvironment 按需还原
-    const bool oldPower = g_Settings.sysPower;
-    const bool oldVbs = g_Settings.sysVbs;
-    const bool oldVsync = g_Settings.sysVsync;
-    const bool oldDvr = g_Settings.gameDvr;
-    const bool oldMode = g_Settings.gameMode;
-    const bool oldQos = g_Settings.qosLimit;
-    const bool oldTimer = g_Settings.timerRes;
-    const bool oldAnim = g_Settings.systemAnim;
-    g_Settings.sysPower = wasPower;
-    g_Settings.sysVbs = wasVbs;
-    g_Settings.sysVsync = wasVsync;
-    g_Settings.gameDvr = wasDvr;
-    g_Settings.gameMode = wasMode;
-    g_Settings.qosLimit = wasQos;
-    g_Settings.timerRes = wasTimer;
-    g_Settings.systemAnim = wasAnim;
-
-    RestoreEnvironment();
-
-    // 启动早期 g_GpuName 尚未检测，RestoreEnvironment 的 NVIDIA vsync 分支不会执行；
-    // 崩溃前若启用了 vsync 优化，这里直接按备份值还原
-    if (wasVsync) {
-        const wstring basePath = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\";
-        for (int i = 0; i < 5; ++i) {
-            const wstring subKey = basePath + to_wstring(i);
-            SetRegDWORD(HKEY_LOCAL_MACHINE, subKey.c_str(), L"VSyncMode", g_Backup.vsyncStateNvidia[i]);
-        }
-    }
-
-    g_Settings.sysPower = oldPower;
-    g_Settings.sysVbs = oldVbs;
-    g_Settings.sysVsync = oldVsync;
-    g_Settings.gameDvr = oldDvr;
-    g_Settings.gameMode = oldMode;
-    g_Settings.qosLimit = oldQos;
-    g_Settings.timerRes = oldTimer;
-    g_Settings.systemAnim = oldAnim;
+    RestoreEnvironmentForSettings(recoverySettings, true);
 
     DeleteFileW(g_BackupPath.c_str());
     return true;
@@ -727,7 +848,7 @@ void PaintStartupPlaceholder(HDC hdc, const RECT& clientRect) {
         CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, VARIABLE_PITCH, L"Segoe UI");
 
     RECT titleRect = {pad, clientRect.top + MulDiv(18, dpi, USER_DEFAULT_SCREEN_DPI), clientRect.right - pad, topBar.bottom};
-    SelectObject(hdc, titleFont);
+    HGDIOBJ oldFont = SelectObject(hdc, titleFont);
     SetTextColor(hdc, RGB(239, 246, 255));
     DrawTextW(hdc, L"LYB Engine 2.0", -1, &titleRect, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
@@ -746,6 +867,7 @@ void PaintStartupPlaceholder(HDC hdc, const RECT& clientRect) {
     SetTextColor(hdc, RGB(159, 180, 201));
     DrawTextW(hdc, L"\u786C\u4EF6\u68C0\u6D4B\u5DF2\u6539\u4E3A\u540E\u53F0\u5F02\u6B65\u52A0\u8F7D\uFF0C\u9996\u6B21\u542F\u52A8\u5C06\u66F4\u5FEB\u663E\u793A\u754C\u9762\u3002", -1, &noteRect, DT_CENTER | DT_WORDBREAK);
 
+    SelectObject(hdc, oldFont);
     DeleteObject(titleFont);
     DeleteObject(subFont);
     DeleteObject(statusFont);
@@ -942,6 +1064,7 @@ bool IsTencentGame(int selection) {
 }
 
 bool IsIntelCpu() {
+    lock_guard<mutex> lock(g_HardwareMutex);
     return g_CpuName.find("Intel") != string::npos;
 }
 
@@ -965,30 +1088,51 @@ void RequestStateSync() {
 }
 
 wstring BuildStateJson() {
-    const bool hpetAvailable = !IsIntelCpu();
-    const bool disableHpetChecked = hpetAvailable && g_Settings.disableHpet;
-    const wstring memoryLabel = g_MemSpeed > 0 ? to_wstring(g_MemSpeed) + L" MHz" : L"不可用";
+    AppSettings settingsSnapshot;
+    {
+        lock_guard<mutex> lock(g_SettingsMutex);
+        settingsSnapshot = g_Settings;
+    }
+
+    string cpuNameSnapshot;
+    wstring cpuNameW;
+    wstring gpuNameW;
+    int memSpeed = 0;
+    bool hasHybridCpu = false;
+    {
+        lock_guard<mutex> lock(g_HardwareMutex);
+        cpuNameSnapshot = g_CpuName;
+        cpuNameW = g_CpuNameW;
+        gpuNameW = g_GpuNameW;
+        memSpeed = g_MemSpeed;
+        hasHybridCpu = g_HasHybridCpu;
+    }
+
+    const int selectedGame = g_SelectedGame.load();
+    const bool hpetAvailable = cpuNameSnapshot.find("Intel") == string::npos;
+    const bool disableHpetChecked = hpetAvailable && settingsSnapshot.disableHpet;
+    const wstring memoryLabel = memSpeed > 0 ? to_wstring(memSpeed) + L" MHz" : L"不可用";
     const UINT windowDpi = GetWindowDpiSafe(g_MainWindow);
-    const GameProfile& profile = g_Settings.profiles[g_SelectedGame];
+    const GameProfile& profile = settingsSnapshot.profiles[selectedGame];
 
     wstring json = L"{\"type\":\"state\",\"payload\":{";
     json += L"\"running\":";
     json += BoolJson(g_IsRunning.load());
     json += L",\"selectedGame\":\"";
-    json += GameIdFromSelection(g_SelectedGame);
+    json += GameIdFromSelection(selectedGame);
     json += L"\",\"statusText\":\"";
     json += JsonEscape(g_StatusMessage);
     json += L"\",\"hardware\":{";
     json += L"\"cpu\":\"";
-    json += JsonEscape(g_CpuNameW);
+    json += JsonEscape(cpuNameW);
     json += L"\",\"gpu\":\"";
-    json += JsonEscape(g_GpuNameW);
+    json += JsonEscape(gpuNameW);
     json += L"\",\"ramSpeed\":";
-    json += g_MemSpeed > 0 ? to_wstring(g_MemSpeed) : wstring(L"0");
+    json += memSpeed > 0 ? to_wstring(memSpeed) : wstring(L"0");
     json += L",\"memoryLabel\":\"";
     json += JsonEscape(memoryLabel);
     json += L"\",\"hybrid\":";
-    json += BoolJson(g_HasHybridCpu);
+    json += BoolJson(hasHybridCpu);
     json += L",\"hpetAvailable\":";
     json += BoolJson(hpetAvailable);
     json += L"},\"window\":{";
@@ -998,25 +1142,25 @@ wstring BuildStateJson() {
     json += to_wstring(windowDpi);
     json += L"},\"settings\":{";
     json += L"\"sysPower\":";
-    json += BoolJson(g_Settings.sysPower);
+    json += BoolJson(settingsSnapshot.sysPower);
     json += L",\"sysVbs\":";
-    json += BoolJson(g_Settings.sysVbs);
+    json += BoolJson(settingsSnapshot.sysVbs);
     json += L",\"sysVsync\":";
-    json += BoolJson(g_Settings.sysVsync);
+    json += BoolJson(settingsSnapshot.sysVsync);
     json += L",\"edgeSuppress\":";
-    json += BoolJson(g_Settings.edgeSuppress);
+    json += BoolJson(settingsSnapshot.edgeSuppress);
     json += L",\"disableHpet\":";
     json += BoolJson(disableHpetChecked);
     json += L",\"gameDvr\":";
-    json += BoolJson(g_Settings.gameDvr);
+    json += BoolJson(settingsSnapshot.gameDvr);
     json += L",\"gameMode\":";
-    json += BoolJson(g_Settings.gameMode);
+    json += BoolJson(settingsSnapshot.gameMode);
     json += L",\"qosLimit\":";
-    json += BoolJson(g_Settings.qosLimit);
+    json += BoolJson(settingsSnapshot.qosLimit);
     json += L",\"timerRes\":";
-    json += BoolJson(g_Settings.timerRes);
+    json += BoolJson(settingsSnapshot.timerRes);
     json += L",\"systemAnim\":";
-    json += BoolJson(g_Settings.systemAnim);
+    json += BoolJson(settingsSnapshot.systemAnim);
     json += L",\"aceSuppress\":";
     json += BoolJson(profile.aceSuppress);
     json += L",\"weGameSuppress\":";
@@ -1028,24 +1172,21 @@ wstring BuildStateJson() {
     json += L",\"gameFullCore\":";
     json += BoolJson(profile.gameFullCore);
     json += L",\"disableEcores\":";
-    json += BoolJson(g_HasHybridCpu && profile.disableEcores);
+    json += BoolJson(hasHybridCpu && profile.disableEcores);
     json += L",\"avoidLastCore\":";
     json += BoolJson(profile.avoidLastCore);
     json += L",\"scanInterval\":";
     json += to_wstring(profile.scanInterval);
     json += L",\"customTargets\":[";
-    {
-        lock_guard<mutex> lock(g_CustomTargetsMutex);
-        for (size_t i = 0; i < g_Settings.customTargets.size(); ++i) {
-            if (i > 0) {
-                json += L",";
-            }
-            json += L"{\"name\":\"";
-            json += JsonEscape(g_Settings.customTargets[i].name);
-            json += L"\",\"priority\":";
-            json += to_wstring(g_Settings.customTargets[i].priority);
-            json += L"}";
+    for (size_t i = 0; i < settingsSnapshot.customTargets.size(); ++i) {
+        if (i > 0) {
+            json += L",";
         }
+        json += L"{\"name\":\"";
+        json += JsonEscape(settingsSnapshot.customTargets[i].name);
+        json += L"\",\"priority\":";
+        json += to_wstring(settingsSnapshot.customTargets[i].priority);
+        json += L"}";
     }
     json += L"]}}}";
     return json;
@@ -1077,6 +1218,155 @@ void EnableDebugPrivilege() {
     }
 }
 
+bool BuildSystemToolPath(const wchar_t* relativeSubPath, wstring& outPath) {
+    wchar_t sysDir[MAX_PATH] = {0};
+    const UINT len = GetSystemDirectoryW(sysDir, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) {
+        return false;
+    }
+    outPath = wstring(sysDir) + L"\\" + relativeSubPath;
+    return GetFileAttributesW(outPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+bool RunSystemTool(const wchar_t* relativeSubPath, const wchar_t* commandLineArgs, DWORD timeoutMs) {
+    wstring exePath;
+    if (!BuildSystemToolPath(relativeSubPath, exePath)) {
+        return false;
+    }
+
+    wstring cmdLine = commandLineArgs != nullptr ? commandLineArgs : L"";
+    vector<wchar_t> cmdBuffer(cmdLine.begin(), cmdLine.end());
+    cmdBuffer.push_back(L'\0');
+
+    STARTUPINFOW startupInfo = {sizeof(startupInfo)};
+    startupInfo.dwFlags = STARTF_USESHOWWINDOW;
+    startupInfo.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION processInfo = {};
+    if (!CreateProcessW(
+            exePath.c_str(),
+            cmdBuffer.data(),
+            nullptr,
+            nullptr,
+            FALSE,
+            CREATE_NO_WINDOW,
+            nullptr,
+            nullptr,
+            &startupInfo,
+            &processInfo)) {
+        return false;
+    }
+
+    const DWORD waitResult = WaitForSingleObject(processInfo.hProcess, timeoutMs);
+    DWORD exitCode = 1;
+    if (waitResult == WAIT_TIMEOUT) {
+        TerminateProcess(processInfo.hProcess, 1);
+    } else {
+        GetExitCodeProcess(processInfo.hProcess, &exitCode);
+    }
+    CloseHandle(processInfo.hProcess);
+    CloseHandle(processInfo.hThread);
+    return waitResult == WAIT_OBJECT_0 && exitCode == 0;
+}
+
+bool RunSystemToolCapture(const wchar_t* relativeSubPath, const wchar_t* commandLineArgs, DWORD timeoutMs, string& output) {
+    output.clear();
+    wstring exePath;
+    if (!BuildSystemToolPath(relativeSubPath, exePath)) {
+        return false;
+    }
+
+    SECURITY_ATTRIBUTES attributes = {sizeof(attributes), nullptr, TRUE};
+    HANDLE readPipe = nullptr;
+    HANDLE writePipe = nullptr;
+    if (!CreatePipe(&readPipe, &writePipe, &attributes, 0)) {
+        return false;
+    }
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW startupInfo = {sizeof(startupInfo)};
+    startupInfo.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    startupInfo.wShowWindow = SW_HIDE;
+    startupInfo.hStdOutput = writePipe;
+    startupInfo.hStdError = writePipe;
+
+    wstring cmdLine = commandLineArgs != nullptr ? commandLineArgs : L"";
+    vector<wchar_t> cmdBuffer(cmdLine.begin(), cmdLine.end());
+    cmdBuffer.push_back(L'\0');
+
+    PROCESS_INFORMATION processInfo = {};
+    const BOOL created = CreateProcessW(
+        exePath.c_str(),
+        cmdBuffer.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        nullptr,
+        &startupInfo,
+        &processInfo);
+
+    CloseHandle(writePipe);
+    if (!created) {
+        CloseHandle(readPipe);
+        return false;
+    }
+
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    bool timedOut = false;
+    char buffer[1024] = {0};
+
+    for (;;) {
+        DWORD available = 0;
+        if (PeekNamedPipe(readPipe, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
+            DWORD bytesRead = 0;
+            const DWORD toRead = min<DWORD>(available, sizeof(buffer) - 1);
+            if (ReadFile(readPipe, buffer, toRead, &bytesRead, nullptr) && bytesRead > 0) {
+                if (output.size() < 64 * 1024) {
+                    output.append(buffer, bytesRead);
+                }
+            }
+            continue;
+        }
+
+        const DWORD waitResult = WaitForSingleObject(processInfo.hProcess, 25);
+        if (waitResult == WAIT_OBJECT_0) {
+            // 读取进程退出后管道残留数据
+            for (;;) {
+                DWORD rem = 0;
+                if (!PeekNamedPipe(readPipe, nullptr, 0, nullptr, &rem, nullptr) || rem == 0) {
+                    break;
+                }
+                DWORD bytesRead = 0;
+                const DWORD toRead = min<DWORD>(rem, sizeof(buffer) - 1);
+                if (!ReadFile(readPipe, buffer, toRead, &bytesRead, nullptr) || bytesRead == 0) {
+                    break;
+                }
+                if (output.size() < 64 * 1024) {
+                    output.append(buffer, bytesRead);
+                }
+            }
+            break;
+        }
+
+        if (GetTickCount64() >= deadline) {
+            timedOut = true;
+            TerminateProcess(processInfo.hProcess, 1);
+            break;
+        }
+    }
+
+    DWORD exitCode = 1;
+    if (!timedOut) {
+        GetExitCodeProcess(processInfo.hProcess, &exitCode);
+    }
+    CloseHandle(processInfo.hProcess);
+    CloseHandle(processInfo.hThread);
+    CloseHandle(readPipe);
+    return !timedOut && exitCode == 0;
+}
+
 string GetCPUName() {
     int cpuInfo[4] = {-1, -1, -1, -1};
     char cpuBrand[0x40] = {0};
@@ -1100,40 +1390,74 @@ string GetGPUName() {
     return "Unknown GPU";
 }
 
-int GetMemorySpeedSafe() {
-    SECURITY_ATTRIBUTES attributes = {sizeof(attributes), nullptr, TRUE};
-    HANDLE readPipe = nullptr;
-    HANDLE writePipe = nullptr;
-    if (!CreatePipe(&readPipe, &writePipe, &attributes, 0)) {
+int GetMemorySpeedFromSmbios() {
+    const DWORD tableSize = GetSystemFirmwareTable('RSMB', 0, nullptr, 0);
+    if (tableSize <= 8 || tableSize > 1024 * 1024) {
         return 0;
     }
 
-    STARTUPINFOW startupInfo = {sizeof(startupInfo)};
-    startupInfo.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
-    startupInfo.wShowWindow = SW_HIDE;
-    startupInfo.hStdOutput = writePipe;
-    startupInfo.hStdError = writePipe;
-
-    PROCESS_INFORMATION processInfo = {};
-    wchar_t command[] = L"wmic memorychip get speed";
-
-    if (CreateProcessW(nullptr, command, nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startupInfo, &processInfo)) {
-        WaitForSingleObject(processInfo.hProcess, 2000);
-        CloseHandle(processInfo.hProcess);
-        CloseHandle(processInfo.hThread);
+    vector<BYTE> table(tableSize, 0);
+    if (GetSystemFirmwareTable('RSMB', 0, table.data(), tableSize) != tableSize) {
+        return 0;
     }
 
-    CloseHandle(writePipe);
+    // RawSMBIOSData 前 8 字节为头信息（Used20CallingMethod, Major, Minor, DmiRevision, Length）
+    const BYTE* ptr = table.data() + 8;
+    const BYTE* end = table.data() + tableSize;
+    int maxSpeed = 0;
 
-    char buffer[1024] = {0};
-    DWORD bytesRead = 0;
-    if (ReadFile(readPipe, buffer, sizeof(buffer) - 1, &bytesRead, nullptr)) {
-        buffer[bytesRead] = '\0';
+    while (ptr + 4 <= end) {
+        const BYTE type = ptr[0];
+        const BYTE length = ptr[1];
+        if (length < 4 || ptr + length > end) {
+            break;
+        }
+
+        if (type == 17 && length >= 0x17) {
+            // 跳过空插槽（Size == 0）
+            const WORD sizeField = static_cast<WORD>(ptr[0x0C] | (ptr[0x0D] << 8));
+            if (sizeField != 0) {
+                WORD speed = static_cast<WORD>(ptr[0x15] | (ptr[0x16] << 8));
+                if (length >= 0x22) {
+                    const WORD configuredSpeed = static_cast<WORD>(ptr[0x20] | (ptr[0x21] << 8));
+                    if (configuredSpeed > 0 && configuredSpeed != 0xFFFF) {
+                        speed = configuredSpeed;
+                    }
+                }
+                if (speed > 0 && speed != 0xFFFF && static_cast<int>(speed) > maxSpeed) {
+                    maxSpeed = static_cast<int>(speed);
+                }
+            }
+        }
+
+        const BYTE* next = ptr + length;
+        while (next + 1 < end && !(next[0] == 0 && next[1] == 0)) {
+            ++next;
+        }
+        if (next + 1 >= end) {
+            break;
+        }
+        ptr = next + 2;
+        if (type == 127) {
+            break;
+        }
     }
-    CloseHandle(readPipe);
+
+    return maxSpeed;
+}
+
+int GetMemorySpeedSafe() {
+    const int smbiosSpeed = GetMemorySpeedFromSmbios();
+    if (smbiosSpeed > 0) {
+        return smbiosSpeed;
+    }
+
+    string output;
+    if (!RunSystemToolCapture(L"wbem\\wmic.exe", L"wmic memorychip get speed", 2000, output)) {
+        return 0;
+    }
 
     int maxSpeed = 0;
-    string output(buffer);
     stringstream stream(output);
     string token;
     while (stream >> token) {
@@ -1146,49 +1470,87 @@ int GetMemorySpeedSafe() {
     return maxSpeed;
 }
 
-void DetectHeterogeneousCores() {
-    g_HasHybridCpu = false;
-    g_PCoreAffinityMask = 0;
+void DetectHeterogeneousCores(bool& outHybrid, DWORD_PTR& outPCoreMask) {
+    outHybrid = false;
+    outPCoreMask = 0;
 
-    SYSTEM_INFO systemInfo = {};
-    GetSystemInfo(&systemInfo);
-
-    const bool likelyIntelHybrid =
-        (g_CpuName.find("Intel") != string::npos) &&
-        (g_CpuName.find("12th") != string::npos ||
-         g_CpuName.find("13th") != string::npos ||
-         g_CpuName.find("14th") != string::npos ||
-         g_CpuName.find("15th") != string::npos ||
-         g_CpuName.find("Core Ultra") != string::npos);
-
-    const bool likelyAmdHybrid =
-        (g_CpuName.find("Ryzen AI") != string::npos) ||
-        (g_CpuName.find("Strix Point") != string::npos);
-
-    bool strictIntelHybrid = false;
-    if (likelyIntelHybrid) {
-        if (g_CpuName.find("Core Ultra") != string::npos) {
-            strictIntelHybrid = true;
-        } else {
-            strictIntelHybrid = systemInfo.dwNumberOfProcessors >= 14;
-        }
+    DWORD bufferLength = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bufferLength);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || bufferLength == 0) {
+        return;
     }
 
-    g_HasHybridCpu = strictIntelHybrid || (likelyAmdHybrid && systemInfo.dwNumberOfProcessors >= 8);
-    if (g_HasHybridCpu && systemInfo.dwNumberOfProcessors > 2) {
-        const DWORD processorCount = min<DWORD>(systemInfo.dwNumberOfProcessors - 1, static_cast<DWORD>(sizeof(DWORD_PTR) * 8 - 1));
-        g_PCoreAffinityMask = (static_cast<DWORD_PTR>(1ULL) << processorCount) - 1;
+    vector<BYTE> buffer(bufferLength);
+    auto* info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data());
+    if (!GetLogicalProcessorInformationEx(RelationProcessorCore, info, &bufferLength)) {
+        return;
+    }
+
+    BYTE minEfficiency = 255;
+    BYTE maxEfficiency = 0;
+    DWORD offset = 0;
+    while (offset < bufferLength) {
+        const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data() + offset);
+        if (entry->Size == 0) {
+            break;
+        }
+        if (entry->Relationship == RelationProcessorCore) {
+            minEfficiency = min(minEfficiency, entry->Processor.EfficiencyClass);
+            maxEfficiency = max(maxEfficiency, entry->Processor.EfficiencyClass);
+        }
+        offset += entry->Size;
+    }
+
+    if (maxEfficiency <= minEfficiency) {
+        return;
+    }
+
+    DWORD_PTR pCoreMask = 0;
+    offset = 0;
+    while (offset < bufferLength) {
+        const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data() + offset);
+        if (entry->Size == 0) {
+            break;
+        }
+        if (entry->Relationship == RelationProcessorCore && entry->Processor.EfficiencyClass == maxEfficiency) {
+            for (WORD g = 0; g < entry->Processor.GroupCount; ++g) {
+                if (entry->Processor.GroupMask[g].Group == 0) {
+                    pCoreMask |= static_cast<DWORD_PTR>(entry->Processor.GroupMask[g].Mask);
+                }
+            }
+        }
+        offset += entry->Size;
+    }
+
+    if (pCoreMask != 0) {
+        outHybrid = true;
+        outPCoreMask = pCoreMask;
     }
 }
 
 void InitializeHardwareSnapshot() {
-    g_CpuName = GetCPUName();
-    g_GpuName = GetGPUName();
-    g_CpuNameW = AnsiToWide(g_CpuName);
-    g_GpuNameW = AnsiToWide(g_GpuName);
-    g_MemSpeed = GetMemorySpeedSafe();
-    DetectHeterogeneousCores();
-    if (!g_HasHybridCpu) {
+    const string cpuName = GetCPUName();
+    const string gpuName = GetGPUName();
+    const wstring cpuNameW = AnsiToWide(cpuName);
+    const wstring gpuNameW = AnsiToWide(gpuName);
+    const int memSpeed = GetMemorySpeedSafe();
+    bool hasHybridCpu = false;
+    DWORD_PTR pCoreMask = 0;
+    DetectHeterogeneousCores(hasHybridCpu, pCoreMask);
+
+    {
+        lock_guard<mutex> lock(g_HardwareMutex);
+        g_CpuName = cpuName;
+        g_GpuName = gpuName;
+        g_CpuNameW = cpuNameW;
+        g_GpuNameW = gpuNameW;
+        g_MemSpeed = memSpeed;
+        g_HasHybridCpu = hasHybridCpu;
+        g_PCoreAffinityMask = pCoreMask;
+    }
+
+    if (!hasHybridCpu) {
+        lock_guard<mutex> lock(g_SettingsMutex);
         for (auto& profile : g_Settings.profiles) {
             profile.disableEcores = false;
         }
@@ -1196,10 +1558,13 @@ void InitializeHardwareSnapshot() {
 }
 
 void InitializeHardwareSnapshotAsync() {
-    thread([]() {
+    if (g_HardwareThread.joinable()) {
+        g_HardwareThread.join();
+    }
+    g_HardwareThread = thread([]() {
         InitializeHardwareSnapshot();
         RequestStateSync();
-    }).detach();
+    });
 }
 
 // 单个目标的压制规格
@@ -1222,22 +1587,26 @@ void ApplyProcessTargets(const vector<TargetSpec>& targets) {
         return;
     }
 
+    const DWORD selfPid = GetCurrentProcessId();
     PROCESSENTRY32W processEntry = {};
     processEntry.dwSize = sizeof(processEntry);
 
     if (Process32FirstW(snapshot, &processEntry)) {
         do {
+            const DWORD pid = processEntry.th32ProcessID;
+            if (pid == 0 || pid == 4 || pid == selfPid) {
+                continue;
+            }
+
             for (const auto& target : targets) {
                 if (_wcsicmp(target.name.c_str(), processEntry.szExeFile) != 0) {
                     continue;
                 }
 
-                const DWORD pid = processEntry.th32ProcessID;
-
                 // 用一个句柄同时完成备份与设置，避免重复 OpenProcess
-                HANDLE process = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
+                HANDLE process = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
                 if (!process) {
-                    process = OpenProcess(PROCESS_SET_INFORMATION, FALSE, pid);
+                    process = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
                 }
                 if (!process) {
                     continue;
@@ -1248,7 +1617,7 @@ void ApplyProcessTargets(const vector<TargetSpec>& targets) {
                     if (g_ProcessBackup.find(pid) == g_ProcessBackup.end()) {
                         DWORD_PTR processMask = target.affinityMask;
                         DWORD_PTR systemMask = target.affinityMask;
-                        DWORD oldPriority = target.priorityClass;
+                        DWORD oldPriority = NORMAL_PRIORITY_CLASS;
 
                         const DWORD queriedPriority = GetPriorityClass(process);
                         if (queriedPriority != 0) {
@@ -1259,7 +1628,10 @@ void ApplyProcessTargets(const vector<TargetSpec>& targets) {
                             processMask = systemMask != 0 ? systemMask : target.affinityMask;
                         }
 
-                        g_ProcessBackup[pid] = {processMask, oldPriority};
+                        FILETIME createTime{}, exitTime{}, kernelTime{}, userTime{};
+                        const bool hasTime = GetProcessTimes(process, &createTime, &exitTime, &kernelTime, &userTime) != FALSE;
+
+                        g_ProcessBackup[pid] = {processMask, oldPriority, createTime, hasTime};
                     }
                 }
 
@@ -1278,77 +1650,250 @@ void RestoreProcessPriorityNormal() {
     {
         lock_guard<mutex> lock(g_ProcessBackupMutex);
         backupsCopy = g_ProcessBackup;
+        g_ProcessBackup.clear();
     }
 
     for (const auto& item : backupsCopy) {
-        HANDLE process = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, FALSE, item.first);
+        HANDLE process = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, item.first);
+        if (!process) {
+            process = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, FALSE, item.first);
+        }
         if (!process) {
             continue;
         }
+
+        // 防止 PID 复用误修改新启动的无关进程
+        if (item.second.hasCreationTime) {
+            FILETIME createTime{}, exitTime{}, kernelTime{}, userTime{};
+            if (!GetProcessTimes(process, &createTime, &exitTime, &kernelTime, &userTime) ||
+                createTime.dwLowDateTime != item.second.creationTime.dwLowDateTime ||
+                createTime.dwHighDateTime != item.second.creationTime.dwHighDateTime) {
+                CloseHandle(process);
+                continue;
+            }
+        }
+
         SetPriorityClass(process, item.second.priorityClass);
         SetProcessAffinityMask(process, item.second.affinityMask);
         CloseHandle(process);
     }
-
-    SYSTEM_INFO systemInfo = {};
-    GetSystemInfo(&systemInfo);
-    const wchar_t* targetNames[] = {
-        L"browser.exe", L"WeGame.exe", L"wegame.exe", L"wegame_env.exe",
-        L"steam.exe", L"steamwebhelper.exe", L"msedge.exe", L"cs2.exe",
-        L"VALORANT-Win64-Shipping.exe", L"DeltaForce.exe", L"TslGame.exe",
-        L"SGuard32.exe", L"SGuard64.exe", L"SGuardSvc32.exe", L"SGuardSvc64.exe",
-        L"TenSafe.exe", L"TenSafe64.exe", L"TP3Helper.exe"
-    };
-
-    vector<TargetSpec> targets;
-    targets.reserve(18);
-    for (const auto* target : targetNames) {
-        targets.push_back({target, systemInfo.dwActiveProcessorMask, NORMAL_PRIORITY_CLASS});
-    }
-    ApplyProcessTargets(targets);
-
-    lock_guard<mutex> lock(g_ProcessBackupMutex);
-    g_ProcessBackup.clear();
 }
 
-DWORD ReadRegDWORD(HKEY rootKey, LPCWSTR subKey, LPCWSTR valueName, DWORD defaultValue) {
+bool TryReadRegDWORD(HKEY rootKey, LPCWSTR subKey, LPCWSTR valueName, DWORD& outValue) {
     HKEY key = nullptr;
-    DWORD value = defaultValue;
+    DWORD value = 0;
+    DWORD type = 0;
     DWORD dataSize = sizeof(value);
     if (RegOpenKeyExW(rootKey, subKey, 0, KEY_READ, &key) == ERROR_SUCCESS) {
-        RegQueryValueExW(key, valueName, nullptr, nullptr, reinterpret_cast<LPBYTE>(&value), &dataSize);
+        const LSTATUS status = RegQueryValueExW(key, valueName, nullptr, &type, reinterpret_cast<LPBYTE>(&value), &dataSize);
         RegCloseKey(key);
+        if (status == ERROR_SUCCESS && type == REG_DWORD) {
+            outValue = value;
+            return true;
+        }
     }
-    return value;
+    return false;
 }
 
 bool SetRegDWORD(HKEY rootKey, LPCWSTR subKey, LPCWSTR valueName, DWORD data) {
     HKEY key = nullptr;
     if (RegCreateKeyExW(rootKey, subKey, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
-        RegSetValueExW(key, valueName, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&data), sizeof(data));
+        const LSTATUS status = RegSetValueExW(key, valueName, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&data), sizeof(data));
         RegCloseKey(key);
-        return true;
+        return status == ERROR_SUCCESS;
     }
     return false;
 }
 
-void BackupEnvironment() {
-    g_Backup.vbsState = ReadRegDWORD(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", L"Enabled", 1);
-    g_Backup.hwSchMode = ReadRegDWORD(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode", 1);
+bool DeleteRegValue(HKEY rootKey, LPCWSTR subKey, LPCWSTR valueName) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(rootKey, subKey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        const LSTATUS status = RegDeleteValueW(key, valueName);
+        RegCloseKey(key);
+        return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
+    }
+    return false;
+}
 
-    const wstring basePath = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\";
+bool IsNvidiaDisplayAdapterSubkey(LPCWSTR subKey) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subKey, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+        return false;
+    }
+    wchar_t buffer[256] = {0};
+    DWORD size = sizeof(buffer);
+    DWORD type = 0;
+    bool isNvidia = false;
+    if (RegQueryValueExW(key, L"ProviderName", nullptr, &type, reinterpret_cast<LPBYTE>(buffer), &size) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ)) {
+        if (wcsstr(buffer, L"NVIDIA") != nullptr || wcsstr(buffer, L"nvidia") != nullptr) {
+            isNvidia = true;
+        }
+    }
+    if (!isNvidia) {
+        size = sizeof(buffer);
+        if (RegQueryValueExW(key, L"DriverDesc", nullptr, &type, reinterpret_cast<LPBYTE>(buffer), &size) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            if (wcsstr(buffer, L"NVIDIA") != nullptr || wcsstr(buffer, L"nvidia") != nullptr) {
+                isNvidia = true;
+            }
+        }
+    }
+    RegCloseKey(key);
+    return isNvidia;
+}
+
+wstring GetDisplayClassSubkey(int index) {
+    wchar_t suffix[16] = {};
+    swprintf_s(suffix, L"%04d", index);
+    return wstring(L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\") + suffix;
+}
+
+bool GetActivePowerSchemeGuidString(wstring& outGuid) {
+    outGuid.clear();
+    HMODULE powrprof = LoadLibraryExW(L"powrprof.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (powrprof != nullptr) {
+        using PowerGetActiveSchemeFn = DWORD (WINAPI*)(HKEY, GUID**);
+        const auto getActiveScheme =
+            reinterpret_cast<PowerGetActiveSchemeFn>(GetProcAddress(powrprof, "PowerGetActiveScheme"));
+        if (getActiveScheme != nullptr) {
+            GUID* activeGuid = nullptr;
+            if (getActiveScheme(nullptr, &activeGuid) == ERROR_SUCCESS && activeGuid != nullptr) {
+                wchar_t guidStr[64] = {0};
+                if (StringFromGUID2(*activeGuid, guidStr, 64) > 0) {
+                    outGuid = guidStr;
+                }
+                LocalFree(activeGuid);
+            }
+        }
+        FreeLibrary(powrprof);
+    }
+    return !outGuid.empty();
+}
+
+bool SetActivePowerSchemeByGuidString(const wstring& guidText) {
+    GUID schemeGuid = {};
+    if (FAILED(CLSIDFromString(guidText.c_str(), &schemeGuid))) {
+        return false;
+    }
+    bool ok = false;
+    HMODULE powrprof = LoadLibraryExW(L"powrprof.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (powrprof != nullptr) {
+        using PowerSetActiveSchemeFn = DWORD (WINAPI*)(HKEY, const GUID*);
+        const auto setActiveScheme =
+            reinterpret_cast<PowerSetActiveSchemeFn>(GetProcAddress(powrprof, "PowerSetActiveScheme"));
+        if (setActiveScheme != nullptr) {
+            ok = (setActiveScheme(nullptr, &schemeGuid) == ERROR_SUCCESS);
+        }
+        FreeLibrary(powrprof);
+    }
+    if (!ok) {
+        // 去除花括号后作为 powercfg 参数兜底
+        wstring bare = guidText;
+        if (bare.size() >= 2 && bare.front() == L'{' && bare.back() == L'}') {
+            bare = bare.substr(1, bare.size() - 2);
+        }
+        bool valid = !bare.empty();
+        for (const wchar_t ch : bare) {
+            if (!((ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f') || (ch >= L'A' && ch <= L'F') || ch == L'-')) {
+                valid = false;
+                break;
+            }
+        }
+        if (valid) {
+            const wstring cmd = L"powercfg /setactive " + bare;
+            ok = RunSystemTool(L"powercfg.exe", cmd.c_str(), 3000);
+        }
+    }
+    return ok;
+}
+
+void QueryCurrentHpetSetting(bool& outEnabled, wstring& outValue) {
+    outEnabled = false;
+    outValue.clear();
+    string output;
+    if (!RunSystemToolCapture(L"bcdedit.exe", L"bcdedit /enum {current}", 2000, output)) {
+        return;
+    }
+    stringstream stream(output);
+    string line;
+    while (getline(stream, line)) {
+        string lower = line;
+        for (char& ch : lower) {
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+        }
+        if (lower.find("useplatformclock") != string::npos) {
+            stringstream ls(lower);
+            string keyToken;
+            string valToken;
+            ls >> keyToken >> valToken;
+            if (valToken == "yes" || valToken == "true" || valToken == "1") {
+                outEnabled = true;
+                outValue = L"yes";
+            } else if (valToken == "no" || valToken == "false" || valToken == "0") {
+                outEnabled = true;
+                outValue = L"no";
+            }
+            break;
+        }
+    }
+}
+
+void BackupEnvironment() {
+    g_Backup.vbsState = 1;
+    g_Backup.vbsExisted = TryReadRegDWORD(
+        HKEY_LOCAL_MACHINE,
+        L"SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity",
+        L"Enabled",
+        g_Backup.vbsState);
+
+    g_Backup.hwSchMode = 1;
+    g_Backup.hwSchExisted = TryReadRegDWORD(
+        HKEY_LOCAL_MACHINE,
+        L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+        L"HwSchMode",
+        g_Backup.hwSchMode);
+
     for (int i = 0; i < 5; ++i) {
-        const wstring subKey = basePath + to_wstring(i);
-        g_Backup.vsyncStateNvidia[i] = ReadRegDWORD(HKEY_LOCAL_MACHINE, subKey.c_str(), L"VSyncMode", 1);
+        const wstring subKey = GetDisplayClassSubkey(i);
+        g_Backup.vsyncStateNvidia[i] = 1;
+        g_Backup.vsyncExistedNvidia[i] = false;
+        if (IsNvidiaDisplayAdapterSubkey(subKey.c_str())) {
+            g_Backup.vsyncExistedNvidia[i] = TryReadRegDWORD(
+                HKEY_LOCAL_MACHINE, subKey.c_str(), L"VSyncMode", g_Backup.vsyncStateNvidia[i]);
+        }
     }
 
     // GameDVR 后台录制
-    g_Backup.gameDvrEnabled = ReadRegDWORD(HKEY_CURRENT_USER, L"System\\GameConfigStore", L"GameDVR_Enabled", 1);
-    g_Backup.appCaptureEnabled = ReadRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", L"AppCaptureEnabled", 1);
+    g_Backup.gameDvrEnabled = 1;
+    g_Backup.gameDvrExisted = TryReadRegDWORD(
+        HKEY_CURRENT_USER, L"System\\GameConfigStore", L"GameDVR_Enabled", g_Backup.gameDvrEnabled);
+    g_Backup.appCaptureEnabled = 1;
+    g_Backup.appCaptureExisted = TryReadRegDWORD(
+        HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", L"AppCaptureEnabled", g_Backup.appCaptureEnabled);
+
     // 系统游戏模式
-    g_Backup.gameModeEnabled = ReadRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\GameBar", L"AutoGameModeEnabled", 1);
-    // QoS 带宽预留（0xFFFFFFFF 表示未限制）
-    g_Backup.qosNonBestEffort = ReadRegDWORD(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\Windows\\Psched", L"NonBestEffortLimit", 0xFFFFFFFF);
+    g_Backup.gameModeEnabled = 1;
+    g_Backup.gameModeExisted = TryReadRegDWORD(
+        HKEY_CURRENT_USER, L"Software\\Microsoft\\GameBar", L"AutoGameModeEnabled", g_Backup.gameModeEnabled);
+
+    // QoS 带宽预留
+    g_Backup.qosNonBestEffort = 0xFFFFFFFF;
+    g_Backup.qosExisted = TryReadRegDWORD(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\Windows\\Psched", L"NonBestEffortLimit", g_Backup.qosNonBestEffort);
+
+    // 当前活动电源计划
+    g_Backup.hasPowerScheme = GetActivePowerSchemeGuidString(g_Backup.powerSchemeGuid);
+
+    // HPET (bcdedit useplatformclock)
+    g_Backup.hpetWasEnabled = false;
+    g_Backup.hpetPreviousValue.clear();
+    if (!IsIntelCpu()) {
+        QueryCurrentHpetSetting(g_Backup.hpetWasEnabled, g_Backup.hpetPreviousValue);
+    }
+
     // 系统动画开关
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &g_Backup.animClientArea, 0);
     SystemParametersInfoW(SPI_GETMENUANIMATION, 0, &g_Backup.animMenu, 0);
@@ -1358,37 +1903,90 @@ void BackupEnvironment() {
     SystemParametersInfoW(SPI_GETTOOLTIPFADE, 0, &g_Backup.animTooltipFade, 0);
 }
 
-void RestoreEnvironment() {
-    if (g_Settings.sysPower) {
-        WinExec("powercfg /setactive 381b4222-f694-41d0-9685-e5dace4ba3ed", SW_HIDE);
+void RestoreEnvironmentForSettings(const AppSettings& settingsSnapshot, bool forceNvVsyncRestore) {
+    if (settingsSnapshot.sysPower) {
+        if (g_Backup.hasPowerScheme && !g_Backup.powerSchemeGuid.empty()) {
+            SetActivePowerSchemeByGuidString(g_Backup.powerSchemeGuid);
+        } else {
+            SetActivePowerSchemeByGuidString(L"{381b4222-f694-41d0-9685-e5dace4ba3ed}");
+        }
     }
-    if (g_Settings.sysVbs) {
-        SetRegDWORD(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", L"Enabled", g_Backup.vbsState);
+    if (settingsSnapshot.sysVbs) {
+        if (g_Backup.vbsExisted) {
+            SetRegDWORD(
+                HKEY_LOCAL_MACHINE,
+                L"SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity",
+                L"Enabled",
+                g_Backup.vbsState);
+        } else {
+            DeleteRegValue(
+                HKEY_LOCAL_MACHINE,
+                L"SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity",
+                L"Enabled");
+        }
     }
-    SetRegDWORD(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode", g_Backup.hwSchMode);
+    if (g_Backup.hwSchExisted) {
+        SetRegDWORD(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode", g_Backup.hwSchMode);
+    } else {
+        DeleteRegValue(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode");
+    }
 
-    if (g_Settings.sysVsync && g_GpuName.find("NVIDIA") != string::npos) {
-        const wstring basePath = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\";
+    bool isNvidiaGpu = forceNvVsyncRestore;
+    if (!isNvidiaGpu) {
+        lock_guard<mutex> lock(g_HardwareMutex);
+        isNvidiaGpu = g_GpuName.find("NVIDIA") != string::npos;
+    }
+    if (settingsSnapshot.sysVsync && isNvidiaGpu) {
         for (int i = 0; i < 5; ++i) {
-            const wstring subKey = basePath + to_wstring(i);
-            SetRegDWORD(HKEY_LOCAL_MACHINE, subKey.c_str(), L"VSyncMode", g_Backup.vsyncStateNvidia[i]);
+            const wstring subKey = GetDisplayClassSubkey(i);
+            if (!IsNvidiaDisplayAdapterSubkey(subKey.c_str())) {
+                continue;
+            }
+            if (g_Backup.vsyncExistedNvidia[i]) {
+                SetRegDWORD(HKEY_LOCAL_MACHINE, subKey.c_str(), L"VSyncMode", g_Backup.vsyncStateNvidia[i]);
+            } else {
+                DeleteRegValue(HKEY_LOCAL_MACHINE, subKey.c_str(), L"VSyncMode");
+            }
         }
     }
 
-    if (g_Settings.gameDvr) {
-        SetRegDWORD(HKEY_CURRENT_USER, L"System\\GameConfigStore", L"GameDVR_Enabled", g_Backup.gameDvrEnabled);
-        SetRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", L"AppCaptureEnabled", g_Backup.appCaptureEnabled);
+    if (settingsSnapshot.disableHpet && g_Backup.hpetWasEnabled) {
+        if (g_Backup.hpetPreviousValue == L"yes" || g_Backup.hpetPreviousValue == L"no") {
+            const wstring cmd = L"bcdedit /set {current} useplatformclock " + g_Backup.hpetPreviousValue;
+            RunSystemTool(L"bcdedit.exe", cmd.c_str(), 3000);
+        }
     }
-    if (g_Settings.gameMode) {
-        SetRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\GameBar", L"AutoGameModeEnabled", g_Backup.gameModeEnabled);
+
+    if (settingsSnapshot.gameDvr) {
+        if (g_Backup.gameDvrExisted) {
+            SetRegDWORD(HKEY_CURRENT_USER, L"System\\GameConfigStore", L"GameDVR_Enabled", g_Backup.gameDvrEnabled);
+        } else {
+            DeleteRegValue(HKEY_CURRENT_USER, L"System\\GameConfigStore", L"GameDVR_Enabled");
+        }
+        if (g_Backup.appCaptureExisted) {
+            SetRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", L"AppCaptureEnabled", g_Backup.appCaptureEnabled);
+        } else {
+            DeleteRegValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", L"AppCaptureEnabled");
+        }
     }
-    if (g_Settings.qosLimit) {
-        SetRegDWORD(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\Windows\\Psched", L"NonBestEffortLimit", g_Backup.qosNonBestEffort);
+    if (settingsSnapshot.gameMode) {
+        if (g_Backup.gameModeExisted) {
+            SetRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\GameBar", L"AutoGameModeEnabled", g_Backup.gameModeEnabled);
+        } else {
+            DeleteRegValue(HKEY_CURRENT_USER, L"Software\\Microsoft\\GameBar", L"AutoGameModeEnabled");
+        }
     }
-    if (g_Settings.timerRes) {
+    if (settingsSnapshot.qosLimit) {
+        if (g_Backup.qosExisted) {
+            SetRegDWORD(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\Windows\\Psched", L"NonBestEffortLimit", g_Backup.qosNonBestEffort);
+        } else {
+            DeleteRegValue(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\Windows\\Psched", L"NonBestEffortLimit");
+        }
+    }
+    if (settingsSnapshot.timerRes) {
         timeEndPeriod(1);
     }
-    if (g_Settings.systemAnim) {
+    if (settingsSnapshot.systemAnim) {
         SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, reinterpret_cast<PVOID>(static_cast<INT_PTR>(g_Backup.animClientArea)), SPIF_SENDCHANGE);
         SystemParametersInfoW(SPI_SETMENUANIMATION, 0, reinterpret_cast<PVOID>(static_cast<INT_PTR>(g_Backup.animMenu)), SPIF_SENDCHANGE);
         SystemParametersInfoW(SPI_SETCOMBOBOXANIMATION, 0, reinterpret_cast<PVOID>(static_cast<INT_PTR>(g_Backup.animCombo)), SPIF_SENDCHANGE);
@@ -1398,40 +1996,75 @@ void RestoreEnvironment() {
     }
 }
 
+void RestoreEnvironment() {
+    AppSettings settingsSnapshot;
+    {
+        lock_guard<mutex> lock(g_SettingsMutex);
+        settingsSnapshot = g_Settings;
+    }
+    RestoreEnvironmentForSettings(settingsSnapshot, false);
+}
+
 void ExecuteOptimizations() {
     BackupEnvironment();
 
-    if (g_Settings.sysPower) {
-        WinExec("powercfg /setactive e9a42b02-d5df-448d-aa00-03f14749eb61", SW_HIDE);
+    AppSettings settingsSnapshot;
+    {
+        lock_guard<mutex> lock(g_SettingsMutex);
+        settingsSnapshot = g_Settings;
     }
-    if (g_Settings.sysVbs) {
+
+    string gpuNameSnapshot;
+    bool isIntel = false;
+    {
+        lock_guard<mutex> lock(g_HardwareMutex);
+        gpuNameSnapshot = g_GpuName;
+        isIntel = g_CpuName.find("Intel") != string::npos;
+    }
+
+    if (settingsSnapshot.sysPower) {
+        // 优先尝试卓越性能方案，不存在时回退到系统内置高性能方案
+        if (!SetActivePowerSchemeByGuidString(L"{e9a42b02-d5df-448d-aa00-03f14749eb61}")) {
+            SetActivePowerSchemeByGuidString(L"{8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c}");
+        }
+    }
+    if (settingsSnapshot.sysVbs) {
         SetRegDWORD(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", L"Enabled", 0);
     }
     SetRegDWORD(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode", 2);
 
-    if (g_CpuName.find("Intel") == string::npos && g_Settings.disableHpet) {
-        WinExec("bcdedit /deletevalue useplatformclock", SW_HIDE);
+    if (settingsSnapshot.sysVsync && gpuNameSnapshot.find("NVIDIA") != string::npos) {
+        for (int i = 0; i < 5; ++i) {
+            const wstring subKey = GetDisplayClassSubkey(i);
+            if (IsNvidiaDisplayAdapterSubkey(subKey.c_str())) {
+                SetRegDWORD(HKEY_LOCAL_MACHINE, subKey.c_str(), L"VSyncMode", 0);
+            }
+        }
+    }
+
+    if (!isIntel && settingsSnapshot.disableHpet) {
+        RunSystemTool(L"bcdedit.exe", L"bcdedit /deletevalue {current} useplatformclock", 3000);
     }
 
     // GameDVR 后台录制（降低录制与后台开销）
-    if (g_Settings.gameDvr) {
+    if (settingsSnapshot.gameDvr) {
         SetRegDWORD(HKEY_CURRENT_USER, L"System\\GameConfigStore", L"GameDVR_Enabled", 0);
         SetRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", L"AppCaptureEnabled", 0);
     }
     // 系统游戏模式
-    if (g_Settings.gameMode) {
+    if (settingsSnapshot.gameMode) {
         SetRegDWORD(HKEY_CURRENT_USER, L"Software\\Microsoft\\GameBar", L"AutoGameModeEnabled", 1);
     }
     // 禁用 QoS 带宽预留（需管理员权限）
-    if (g_Settings.qosLimit) {
+    if (settingsSnapshot.qosLimit) {
         SetRegDWORD(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\Windows\\Psched", L"NonBestEffortLimit", 0);
     }
     // 高精度计时器（1ms）
-    if (g_Settings.timerRes) {
+    if (settingsSnapshot.timerRes) {
         timeBeginPeriod(1);
     }
     // 关闭系统动画（减少视觉开销）
-    if (g_Settings.systemAnim) {
+    if (settingsSnapshot.systemAnim) {
         SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, reinterpret_cast<PVOID>(static_cast<INT_PTR>(FALSE)), SPIF_SENDCHANGE);
         SystemParametersInfoW(SPI_SETMENUANIMATION, 0, reinterpret_cast<PVOID>(static_cast<INT_PTR>(FALSE)), SPIF_SENDCHANGE);
         SystemParametersInfoW(SPI_SETCOMBOBOXANIMATION, 0, reinterpret_cast<PVOID>(static_cast<INT_PTR>(FALSE)), SPIF_SENDCHANGE);
@@ -1441,7 +2074,7 @@ void ExecuteOptimizations() {
     }
 
     // 备份已持久化到磁盘：若进程异常退出（崩溃/强杀），下次启动自动恢复
-    SaveEnvironmentBackupToFile();
+    SaveEnvironmentBackupToFile(settingsSnapshot);
 }
 
 void HeartbeatThreadBody(unsigned long generation) {
@@ -1464,7 +2097,21 @@ void HeartbeatThreadBody(unsigned long generation) {
     int secondsPassed = 0;
 
     while (g_IsRunning.load() && generation == g_RunGeneration.load()) {
-        const GameProfile& profile = g_Settings.profiles[g_SelectedGame];
+        AppSettings settingsSnapshot;
+        {
+            lock_guard<mutex> lock(g_SettingsMutex);
+            settingsSnapshot = g_Settings;
+        }
+        bool hasHybridCpu = false;
+        DWORD_PTR pCoreAffinityMask = 0;
+        {
+            lock_guard<mutex> lock(g_HardwareMutex);
+            hasHybridCpu = g_HasHybridCpu;
+            pCoreAffinityMask = g_PCoreAffinityMask;
+        }
+
+        const int selectedGame = g_SelectedGame.load();
+        const GameProfile& profile = settingsSnapshot.profiles[selectedGame];
         // 读取当前扫描间隔（用户可调），平台扫描自动错开 1 秒以对齐颗粒度
         const int gameInterval = profile.scanInterval;
         const int platformInterval = profile.scanInterval + 1;
@@ -1474,11 +2121,11 @@ void HeartbeatThreadBody(unsigned long generation) {
 
         // ── 平台周期：Edge / WeGame / ACE / Steam ──
         if (secondsPassed % platformInterval == 0) {
-            if (g_Settings.edgeSuppress) {
+            if (settingsSnapshot.edgeSuppress) {
                 targets.push_back({L"msedge.exe", lastCoreMask, IDLE_PRIORITY_CLASS});
             }
 
-            if (IsTencentGame(g_SelectedGame)) {
+            if (IsTencentGame(selectedGame)) {
                 if (profile.aceSuppress) {
                     for (const auto& aceProcess : aceList) {
                         targets.push_back({aceProcess, lastCoreMask, IDLE_PRIORITY_CLASS});
@@ -1498,42 +2145,41 @@ void HeartbeatThreadBody(unsigned long generation) {
 
         // ── 游戏周期：游戏进程 + 自定义进程 ──
         if (secondsPassed % gameInterval == 0) {
-            // 游戏进程核心掩码：开启「避开最后一核」时排除末核，否则使用全部核心
-            const DWORD_PTR gameFullMask = systemInfo.dwActiveProcessorMask;
-            const DWORD_PTR gameCoreMask = profile.avoidLastCore ? gameAvoidMask : gameFullMask;
+            const wchar_t* gameExe = nullptr;
+            if (selectedGame == 0) gameExe = L"VALORANT-Win64-Shipping.exe";
+            else if (selectedGame == 1) gameExe = L"DeltaForce.exe";
+            else if (selectedGame == 2) gameExe = L"cs2.exe";
+            else if (selectedGame == 3) gameExe = L"TslGame.exe";
 
-            if (g_HasHybridCpu && profile.disableEcores && g_PCoreAffinityMask != 0) {
-                if (g_SelectedGame == 0) targets.push_back({L"VALORANT-Win64-Shipping.exe", g_PCoreAffinityMask, HIGH_PRIORITY_CLASS});
-                if (g_SelectedGame == 1) targets.push_back({L"DeltaForce.exe", g_PCoreAffinityMask, HIGH_PRIORITY_CLASS});
-                if (g_SelectedGame == 2) targets.push_back({L"cs2.exe", g_PCoreAffinityMask, HIGH_PRIORITY_CLASS});
-                if (g_SelectedGame == 3) targets.push_back({L"TslGame.exe", g_PCoreAffinityMask, HIGH_PRIORITY_CLASS});
-            }
+            const bool useECoreFilter = hasHybridCpu && profile.disableEcores && pCoreAffinityMask != 0;
+            const bool boostGame = IsTencentGame(selectedGame) ? profile.gameAvoid : profile.gameFullCore;
 
-            if (IsTencentGame(g_SelectedGame)) {
-                if (profile.gameAvoid) {
-                    if (g_SelectedGame == 0) targets.push_back({L"VALORANT-Win64-Shipping.exe", gameCoreMask, HIGH_PRIORITY_CLASS});
-                    if (g_SelectedGame == 1) targets.push_back({L"DeltaForce.exe", gameCoreMask, HIGH_PRIORITY_CLASS});
+            if (gameExe != nullptr && (useECoreFilter || boostGame)) {
+                DWORD_PTR mask = systemInfo.dwActiveProcessorMask;
+                if (useECoreFilter) {
+                    mask = pCoreAffinityMask;
                 }
-            } else if (profile.gameFullCore) {
-                if (g_SelectedGame == 2) targets.push_back({L"cs2.exe", gameCoreMask, HIGH_PRIORITY_CLASS});
-                if (g_SelectedGame == 3) targets.push_back({L"TslGame.exe", gameCoreMask, HIGH_PRIORITY_CLASS});
+                if (profile.avoidLastCore) {
+                    const DWORD_PTR filtered = mask & ~lastCoreMask;
+                    if (filtered != 0) {
+                        mask = filtered;
+                    }
+                }
+                targets.push_back({gameExe, mask, HIGH_PRIORITY_CLASS});
             }
 
             // 自定义进程压制列表
-            {
-                lock_guard<mutex> lock(g_CustomTargetsMutex);
-                for (const auto& target : g_Settings.customTargets) {
-                    if (target.name.empty()) {
-                        continue;
-                    }
-                    DWORD priorityClass = IDLE_PRIORITY_CLASS;
-                    if (target.priority == 1) {
-                        priorityClass = BELOW_NORMAL_PRIORITY_CLASS;
-                    } else if (target.priority == 2) {
-                        priorityClass = NORMAL_PRIORITY_CLASS;
-                    }
-                    targets.push_back({target.name, lastCoreMask, priorityClass});
+            for (const auto& target : settingsSnapshot.customTargets) {
+                if (!IsValidCustomProcessName(target.name)) {
+                    continue;
                 }
+                DWORD priorityClass = IDLE_PRIORITY_CLASS;
+                if (target.priority == 1) {
+                    priorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+                } else if (target.priority == 2) {
+                    priorityClass = NORMAL_PRIORITY_CLASS;
+                }
+                targets.push_back({target.name, lastCoreMask, priorityClass});
             }
         }
 
@@ -1562,7 +2208,11 @@ void StartOptimizationGuard() {
     ExecuteOptimizations();
     g_IsRunning = true;
     const unsigned long generation = g_RunGeneration.fetch_add(1) + 1;
-    const int interval = g_Settings.profiles[g_SelectedGame].scanInterval;
+    int interval = 60;
+    {
+        lock_guard<mutex> lock(g_SettingsMutex);
+        interval = g_Settings.profiles[g_SelectedGame.load()].scanInterval;
+    }
     wchar_t statusBuf[128];
     swprintf_s(statusBuf, L"守护已启动。游戏进程每 %d 秒检查一次，平台进程每 %d 秒检查一次。",
                interval, interval + 1);
@@ -1605,27 +2255,37 @@ vector<wstring> SplitMessage(const wstring& message, wchar_t delimiter) {
 }
 
 void ApplySetting(const wstring& key, bool enabled) {
-    // ── 全局系统优化（步骤 1） ──
-    if (key == L"sysPower") g_Settings.sysPower = enabled;
-    else if (key == L"sysVbs") g_Settings.sysVbs = enabled;
-    else if (key == L"sysVsync") g_Settings.sysVsync = enabled;
-    else if (key == L"edgeSuppress") g_Settings.edgeSuppress = enabled;
-    else if (key == L"disableHpet" && !IsIntelCpu()) g_Settings.disableHpet = enabled;
-    else if (key == L"gameDvr") g_Settings.gameDvr = enabled;
-    else if (key == L"gameMode") g_Settings.gameMode = enabled;
-    else if (key == L"qosLimit") g_Settings.qosLimit = enabled;
-    else if (key == L"timerRes") g_Settings.timerRes = enabled;
-    else if (key == L"systemAnim") g_Settings.systemAnim = enabled;
-    // ── 每游戏配置（步骤 3） ──
-    else {
-        GameProfile& profile = g_Settings.profiles[g_SelectedGame];
-        if (key == L"aceSuppress") profile.aceSuppress = enabled;
-        else if (key == L"weGameSuppress") profile.weGameSuppress = enabled;
-        else if (key == L"gameAvoid") profile.gameAvoid = enabled;
-        else if (key == L"steamSuppress") profile.steamSuppress = enabled;
-        else if (key == L"gameFullCore") profile.gameFullCore = enabled;
-        else if (key == L"disableEcores" && g_HasHybridCpu) profile.disableEcores = enabled;
-        else if (key == L"avoidLastCore") profile.avoidLastCore = enabled;
+    const bool isIntel = IsIntelCpu();
+    bool hasHybridCpu = false;
+    {
+        lock_guard<mutex> lock(g_HardwareMutex);
+        hasHybridCpu = g_HasHybridCpu;
+    }
+
+    {
+        lock_guard<mutex> lock(g_SettingsMutex);
+        // ── 全局系统优化（步骤 1） ──
+        if (key == L"sysPower") g_Settings.sysPower = enabled;
+        else if (key == L"sysVbs") g_Settings.sysVbs = enabled;
+        else if (key == L"sysVsync") g_Settings.sysVsync = enabled;
+        else if (key == L"edgeSuppress") g_Settings.edgeSuppress = enabled;
+        else if (key == L"disableHpet" && !isIntel) g_Settings.disableHpet = enabled;
+        else if (key == L"gameDvr") g_Settings.gameDvr = enabled;
+        else if (key == L"gameMode") g_Settings.gameMode = enabled;
+        else if (key == L"qosLimit") g_Settings.qosLimit = enabled;
+        else if (key == L"timerRes") g_Settings.timerRes = enabled;
+        else if (key == L"systemAnim") g_Settings.systemAnim = enabled;
+        // ── 每游戏配置（步骤 3） ──
+        else {
+            GameProfile& profile = g_Settings.profiles[g_SelectedGame.load()];
+            if (key == L"aceSuppress") profile.aceSuppress = enabled;
+            else if (key == L"weGameSuppress") profile.weGameSuppress = enabled;
+            else if (key == L"gameAvoid") profile.gameAvoid = enabled;
+            else if (key == L"steamSuppress") profile.steamSuppress = enabled;
+            else if (key == L"gameFullCore") profile.gameFullCore = enabled;
+            else if (key == L"disableEcores" && hasHybridCpu) profile.disableEcores = enabled;
+            else if (key == L"avoidLastCore") profile.avoidLastCore = enabled;
+        }
     }
 
     SaveSettingsToFile();
@@ -1646,7 +2306,7 @@ void HandleWebMessage(const wstring& message) {
     if (parts[0] == L"game" && parts.size() >= 2) {
         const int selection = GameSelectionFromId(parts[1]);
         if (selection >= 0) {
-            g_SelectedGame = selection;
+            g_SelectedGame.store(selection);
             SaveSettingsToFile();
         }
         RequestStateSync();
@@ -1657,7 +2317,10 @@ void HandleWebMessage(const wstring& message) {
         if (parts[1] == L"scanInterval") {
             const int val = _wtoi(parts[2].c_str());
             if (val >= 5 && val <= 300) {
-                g_Settings.profiles[g_SelectedGame].scanInterval = val;
+                {
+                    lock_guard<mutex> lock(g_SettingsMutex);
+                    g_Settings.profiles[g_SelectedGame.load()].scanInterval = val;
+                }
                 SaveSettingsToFile();
             }
         } else {
@@ -1668,13 +2331,13 @@ void HandleWebMessage(const wstring& message) {
     }
 
     if (parts[0] == L"custom" && parts.size() >= 2) {
-        if (parts[1] == L"add" && parts.size() >= 4) {
+        if (parts[1] == L"add" && parts.size() == 4) {
             const wstring name = TrimCopyW(parts[2]);
             int priority = _wtoi(parts[3].c_str());
             if (priority < 0) priority = 0;
             if (priority > 2) priority = 2;
-            if (!name.empty() && name.size() <= 64) {
-                lock_guard<mutex> lock(g_CustomTargetsMutex);
+            if (IsValidCustomProcessName(name)) {
+                lock_guard<mutex> lock(g_SettingsMutex);
                 bool found = false;
                 for (auto& target : g_Settings.customTargets) {
                     if (_wcsicmp(target.name.c_str(), name.c_str()) == 0) {
@@ -1688,7 +2351,7 @@ void HandleWebMessage(const wstring& message) {
                 }
             }
         } else if (parts[1] == L"remove" && parts.size() >= 3) {
-            lock_guard<mutex> lock(g_CustomTargetsMutex);
+            lock_guard<mutex> lock(g_SettingsMutex);
             for (auto it = g_Settings.customTargets.begin(); it != g_Settings.customTargets.end(); ++it) {
                 if (_wcsicmp(it->name.c_str(), parts[2].c_str()) == 0) {
                     g_Settings.customTargets.erase(it);
@@ -1696,7 +2359,7 @@ void HandleWebMessage(const wstring& message) {
                 }
             }
         } else if (parts[1] == L"clear") {
-            lock_guard<mutex> lock(g_CustomTargetsMutex);
+            lock_guard<mutex> lock(g_SettingsMutex);
             g_Settings.customTargets.clear();
         }
         SaveSettingsToFile();
@@ -1728,6 +2391,15 @@ void ResizeWebViewToClientArea() {
     g_WebViewController->put_Bounds(bounds);
 }
 
+bool IsTrustedAppAssetsUri(const wchar_t* uri) {
+    if (uri == nullptr) {
+        return false;
+    }
+    static constexpr wchar_t kPrefix[] = L"https://appassets/";
+    constexpr size_t kPrefixLen = sizeof(kPrefix) / sizeof(wchar_t) - 1;
+    return _wcsnicmp(uri, kPrefix, kPrefixLen) == 0;
+}
+
 void ShowInlineErrorPage(const wstring& title, const wstring& detail) {
     if (!g_WebView) {
         return;
@@ -1745,6 +2417,7 @@ void ShowInlineErrorPage(const wstring& title, const wstring& detail) {
     html += HtmlEscape(detail);
     html += L"</p></div></body></html>";
 
+    g_AllowInlineErrorNav = true;
     g_WebView->NavigateToString(html.c_str());
 }
 
@@ -1886,6 +2559,19 @@ public:
     }
 
     STDMETHODIMP Invoke(ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) override {
+        if (args == nullptr) {
+            return S_OK;
+        }
+        LPWSTR sourceUri = nullptr;
+        if (FAILED(args->get_Source(&sourceUri)) || sourceUri == nullptr) {
+            return S_OK;
+        }
+        const bool trusted = IsTrustedAppAssetsUri(sourceUri);
+        CoTaskMemFree(sourceUri);
+        if (!trusted) {
+            return S_OK;
+        }
+
         LPWSTR rawMessage = nullptr;
         if (SUCCEEDED(args->TryGetWebMessageAsString(&rawMessage)) && rawMessage != nullptr) {
             const wstring message(rawMessage);
@@ -1919,10 +2605,59 @@ public:
         return ReleaseImpl();
     }
 
-    STDMETHODIMP Invoke(ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*) override {
+    STDMETHODIMP Invoke(ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) override {
+        if (args != nullptr) {
+            LPWSTR uri = nullptr;
+            bool allowed = false;
+            if (SUCCEEDED(args->get_Uri(&uri)) && uri != nullptr) {
+                if (IsTrustedAppAssetsUri(uri)) {
+                    allowed = true;
+                } else if (g_AllowInlineErrorNav &&
+                           (_wcsnicmp(uri, L"data:text/html", 14) == 0 || _wcsicmp(uri, L"about:blank") == 0)) {
+                    allowed = true;
+                    g_AllowInlineErrorNav = false;
+                }
+                CoTaskMemFree(uri);
+            }
+            if (!allowed) {
+                args->put_Cancel(TRUE);
+                return S_OK;
+            }
+        }
         g_PageReady = false;
         if (g_MainWindow != nullptr) {
             InvalidateRect(g_MainWindow, nullptr, TRUE);
+        }
+        return S_OK;
+    }
+};
+
+class NewWindowRequestedHandler final : public ICoreWebView2NewWindowRequestedEventHandler, private RefCounted {
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void** object) override {
+        if (object == nullptr) {
+            return E_POINTER;
+        }
+        *object = nullptr;
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2NewWindowRequestedEventHandler) {
+            *object = static_cast<ICoreWebView2NewWindowRequestedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return AddRefImpl();
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        return ReleaseImpl();
+    }
+
+    STDMETHODIMP Invoke(ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) override {
+        if (args != nullptr) {
+            args->put_Handled(TRUE);
         }
         return S_OK;
     }
@@ -1976,6 +2711,14 @@ public:
             settings->put_IsStatusBarEnabled(FALSE);
             settings->put_AreDefaultContextMenusEnabled(FALSE);
             settings->put_AreDevToolsEnabled(FALSE);
+            settings->put_AreDefaultScriptDialogsEnabled(FALSE);
+            settings->put_IsZoomControlEnabled(FALSE);
+            settings->put_IsBuiltInErrorPageEnabled(FALSE);
+
+            ComPtr<ICoreWebView2Settings3> settings3;
+            if (SUCCEEDED(settings->QueryInterface(IID_ICoreWebView2Settings3, reinterpret_cast<void**>(settings3.GetAddressOf()))) && settings3) {
+                settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+            }
         }
 
         ICoreWebView2WebMessageReceivedEventHandler* messageHandler = new WebMessageReceivedHandler();
@@ -1985,6 +2728,10 @@ public:
         ICoreWebView2NavigationStartingEventHandler* navigationHandler = new NavigationStartingHandler();
         g_WebView->add_NavigationStarting(navigationHandler, nullptr);
         navigationHandler->Release();
+
+        ICoreWebView2NewWindowRequestedEventHandler* newWindowHandler = new NewWindowRequestedHandler();
+        g_WebView->add_NewWindowRequested(newWindowHandler, nullptr);
+        newWindowHandler->Release();
 
         ComPtr<ICoreWebView2_3> webView3;
         if (FAILED(g_WebView->QueryInterface(IID_ICoreWebView2_3, reinterpret_cast<void**>(webView3.GetAddressOf()))) || !webView3) {
@@ -2001,7 +2748,7 @@ public:
         webView3->SetVirtualHostNameToFolderMapping(
             L"appassets",
             g_HtmlFolder.c_str(),
-            COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+            COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
         g_WebView->Navigate(L"https://appassets/index.html");
         return S_OK;
     }
@@ -2045,7 +2792,7 @@ public:
 
 void InitializeWebView() {
     g_HtmlFolder = GetModuleDirectory() + L"\\html";
-    const wstring userDataFolder = GetModuleDirectory() + L"\\webview2_user_data";
+    const wstring userDataFolder = GetAppDataDirectory() + L"\\webview2_user_data";
 
     // 通过官方环境变量注入 Chromium 参数，显著降低内存占用：
     //  - disable-gpu / disable-gpu-compositing：界面是简单静态页，无需 GPU 进程
@@ -2172,6 +2919,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
             }
             break;
 
+        case WM_QUERYENDSESSION:
+            return TRUE;
+
+        case WM_ENDSESSION:
+            if (wParam != FALSE) {
+                SaveSettingsToFile();
+                StopOptimizationGuard();
+            }
+            return 0;
+
         case WM_CLOSE:
             // 未明确要求退出时，隐藏到托盘继续驻留（守护不中断）
             if (!g_ExitRequested) {
@@ -2184,6 +2941,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
         case WM_DESTROY:
             RemoveTrayIcon();
             StopOptimizationGuard();
+            if (g_HardwareThread.joinable()) {
+                g_HardwareThread.join();
+            }
             if (g_HeartbeatStopEvent != nullptr) {
                 CloseHandle(g_HeartbeatStopEvent);
                 g_HeartbeatStopEvent = nullptr;
@@ -2198,14 +2958,43 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
+void EnableSafeDllSearch() {
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    if (kernel32 != nullptr) {
+        using SetDefaultDllDirectoriesFn = BOOL (WINAPI*)(DWORD);
+        const auto setDefaultDllDirectories =
+            reinterpret_cast<SetDefaultDllDirectoriesFn>(GetProcAddress(kernel32, "SetDefaultDllDirectories"));
+        if (setDefaultDllDirectories != nullptr) {
+            setDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
+        }
+    }
+}
+
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
+    EnableSafeDllSearch();
     EnablePerMonitorDpiAwareness();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     EnableDebugPrivilege();
 
-    // 配置文件与环境备份路径（与 exe 同目录）
-    g_ConfigPath = GetModuleDirectory() + L"\\lyb_config.ini";
-    g_BackupPath = GetModuleDirectory() + L"\\lyb_env_backup.ini";
+    // 配置文件与环境备份存放在 %LOCALAPPDATA%\LYB_Engine，避免在程序目录写入/被低权限篡改
+    const wstring appDataDir = GetAppDataDirectory();
+    const wstring moduleDir = GetModuleDirectory();
+    g_ConfigPath = appDataDir + L"\\lyb_config.ini";
+    g_BackupPath = appDataDir + L"\\lyb_env_backup.ini";
+
+    // 若旧版配置文件/备份仍留在程序目录且新目录尚无对应文件，迁移一次
+    if (appDataDir != moduleDir) {
+        const wstring legacyConfig = moduleDir + L"\\lyb_config.ini";
+        if (GetFileAttributesW(g_ConfigPath.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(legacyConfig.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            CopyFileW(legacyConfig.c_str(), g_ConfigPath.c_str(), TRUE);
+        }
+        const wstring legacyBackup = moduleDir + L"\\lyb_env_backup.ini";
+        if (GetFileAttributesW(g_BackupPath.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(legacyBackup.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            MoveFileW(legacyBackup.c_str(), g_BackupPath.c_str());
+        }
+    }
 
     // 上次若异常退出（崩溃/被强杀），残留的环境备份会在此时自动恢复系统设置
     const bool recoveredFromCrash = RecoverEnvironmentFromCrash();
